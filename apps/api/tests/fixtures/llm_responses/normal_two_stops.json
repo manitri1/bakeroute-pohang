@@ -1,0 +1,15 @@
+{
+  "route_summary": "스페이스워크 관람 후 도보 6분 거리의 영일대 브레드하우스에서 바다를 보며 휴식하고, 이어서 인근 독립서점에서 여유를 즐기는 동선입니다.",
+  "stops": [
+    {
+      "store_id": "STORE_014",
+      "reason": "스페이스워크에서 도보 6분 거리로 매우 가깝고, 바다뷰 좌석이 체류 목적에 잘 맞습니다.",
+      "theme_match": ["sea view", "local bakery"]
+    },
+    {
+      "store_id": "STORE_022",
+      "reason": "도보 이동 부담이 적고 독립서점 특유의 조용한 분위기가 강점입니다.",
+      "theme_match": ["indie bookstore"]
+    }
+  ]
+}

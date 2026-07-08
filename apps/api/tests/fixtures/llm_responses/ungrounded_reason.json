@@ -1,0 +1,10 @@
+{
+  "route_summary": "스페이스워크 인근 매장을 도보로 방문하는 동선입니다.",
+  "stops": [
+    {
+      "store_id": "STORE_014",
+      "reason": "리뷰가 정말 좋아서 추천합니다.",
+      "theme_match": []
+    }
+  ]
+}

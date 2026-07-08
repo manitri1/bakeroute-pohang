@@ -1,0 +1,15 @@
+{
+  "route_summary": "스페이스워크에서 도보로 이동해 영일대 브레드하우스와 알려지지 않은 카페 하나를 더 방문하는 동선입니다.",
+  "stops": [
+    {
+      "store_id": "STORE_014",
+      "reason": "가깝고 바다뷰가 좋습니다.",
+      "theme_match": ["sea view"]
+    },
+    {
+      "store_id": "STORE_999",
+      "reason": "이 매장은 candidate_stores 배열에 존재하지 않는 할루시네이션 사례입니다.",
+      "theme_match": []
+    }
+  ]
+}

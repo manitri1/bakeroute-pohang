@@ -1,0 +1,89 @@
+"""Route recommendation request/response models (SPEC-ROUTE-001).
+
+The response schema (``RouteRecommendationResponse``) mirrors the Output Data
+JSON schema documented in ``refs/bakeroute_phase_01.md`` §3 exactly, because
+``SPEC-LOCALE-001`` inherits this shape as its ``route_json`` input.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+from pydantic import BaseModel, Field
+
+from models.store import Corridor, ScoreBreakdown, Store
+
+
+class RankedCandidateStore(Store):
+    """A candidate store enriched with its deterministic score breakdown.
+
+    Produced by ``services.scoring.rank_stores`` and consumed by
+    ``services.llm_orchestration`` for reason generation.
+    """
+
+    score_breakdown: ScoreBreakdown
+
+
+class RouteRecommendationRequest(BaseModel):
+    """Client-facing request body for ``POST /api/routes/recommend``.
+
+    NOTE (implementation divergence from spec.md's documented input schema):
+    spec.md's "입력 스키마" reproduces refs/bakeroute_phase_01.md §3 Input Data,
+    which actually documents the data assembled internally for the LLM
+    reason-generation step (i.e. after PostGIS lookup + scoring), not the
+    raw HTTP request body. The raw client request cannot possibly include
+    ``ranked_candidate_stores`` because that requires a PostGIS radius query
+    and deterministic scoring, both of which are server responsibilities
+    (R1, R2). This model therefore accepts only the fields a client can
+    actually supply, plus ``spot_lat``/``spot_lon``/``radius_m`` which are
+    required to perform the PostGIS radius search but are not spelled out
+    in the spec.md schema snippet (the snippet documents business fields
+    only). ``ranked_candidate_stores`` is computed internally by
+    ``services.store_repository`` + ``services.scoring`` and is never
+    accepted from the client.
+    """
+
+    tourist_spot: str
+    corridor_id: Corridor
+    time_of_day: str = Field(..., pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    theme_preference: list[str] = Field(default_factory=list)
+    spot_lat: float = Field(..., ge=-90.0, le=90.0)
+    spot_lon: float = Field(..., ge=-180.0, le=180.0)
+    radius_m: float = Field(default=800.0, gt=0.0)
+
+
+class PhaseOneStatus(StrEnum):
+    """Top-level status of the Phase 1 route recommendation response."""
+
+    SUCCESS = "success"
+    ERROR = "error"
+
+
+class RecommendedStop(BaseModel):
+    """A single recommended stop within the assembled route."""
+
+    store_id: str
+    name: str
+    eta_walk_min: int = Field(..., ge=0)
+    reason: str
+    theme_match: list[str] = Field(default_factory=list)
+
+
+class RouteDetail(BaseModel):
+    """The assembled route: origin, ordered stops, and a natural-language summary."""
+
+    origin: str
+    recommended_stops: list[RecommendedStop]
+    route_summary: str
+
+
+class RouteRecommendationResponse(BaseModel):
+    """Final response returned by ``POST /api/routes/recommend``.
+
+    Matches refs/bakeroute_phase_01.md §3 Output Data exactly, since
+    SPEC-LOCALE-001 depends on this shape as its ``route_json`` input.
+    """
+
+    phase_1_status: PhaseOneStatus
+    corridor_id: str
+    route: RouteDetail
