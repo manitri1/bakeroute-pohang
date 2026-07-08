@@ -1,11 +1,12 @@
 """BakeRoute Pohang FastAPI application entrypoint.
 
-Phase 1 scope: tourist route recommendation agent (SPEC-ROUTE-001).
+Phase 1 scope: tourist route recommendation agent (SPEC-ROUTE-001) and
+multilingual route copy agent (SPEC-LOCALE-001).
 """
 
 from fastapi import FastAPI
 
-from routers import routes
+from routers import localize, routes
 
 app = FastAPI(
     title="BakeRoute Pohang API",
@@ -14,6 +15,7 @@ app = FastAPI(
 )
 
 app.include_router(routes.router)
+app.include_router(localize.router)
 
 
 @app.get("/health")

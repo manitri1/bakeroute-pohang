@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import pytest
 
-from models.route import RankedCandidateStore
+from models.route import RankedCandidateStore, RecommendedStop, RouteDetail
 from models.store import Category, Corridor, ScoreBreakdown, Store
 from services.validation import (
     CorridorMismatchError,
     HallucinationError,
+    normalize_theme_tags,
     validate_corridor_membership,
+    validate_localized_text_no_hallucination,
+    validate_no_distorted_eta,
+    validate_no_exaggeration_phrases,
     validate_no_hallucination,
     validate_no_unknown_store_mentions,
     validate_reason_grounding,
@@ -173,3 +177,89 @@ class TestValidateReasonGrounding:
         report = validate_reason_grounding(reason, {})
 
         assert not report.is_clean
+
+
+def make_route_json(
+    *, origin: str = "스페이스워크", store_id: str = "STORE_014", eta_walk_min: int = 6
+) -> RouteDetail:
+    return RouteDetail(
+        origin=origin,
+        recommended_stops=[
+            RecommendedStop(
+                store_id=store_id,
+                name="영일대 브레드하우스",
+                eta_walk_min=eta_walk_min,
+                reason="도보로 가까운 거리",
+                theme_match=["sea view", "local bakery"],
+                category=Category.BAKERY,
+            )
+        ],
+        route_summary="스페이스워크에서 도보로 이동하는 동선입니다.",
+    )
+
+
+class TestValidateNoExaggerationPhrases:
+    @pytest.mark.parametrize("phrase", ["최고", "무조건", "100%", "유일"])
+    def test_returns_false_when_forbidden_phrase_present(self, phrase: str):
+        assert validate_no_exaggeration_phrases(f"이곳은 {phrase}입니다.") is False
+
+    def test_returns_true_when_text_is_clean(self):
+        assert validate_no_exaggeration_phrases("바다뷰가 아름다운 곳입니다.") is True
+
+    def test_returns_true_for_empty_text(self):
+        assert validate_no_exaggeration_phrases("") is True
+
+
+class TestNormalizeThemeTags:
+    def test_deduplicates_and_trims_without_category(self):
+        result = normalize_theme_tags([" sea view ", "sea view", "local bakery", ""])
+        assert result == ["sea view", "local bakery"]
+
+    def test_drops_tags_exclusive_to_other_categories_for_bookstore(self):
+        tags = ["indie bookstore", "book cafe", "specialty coffee", "sea view"]
+        result = normalize_theme_tags(tags, category=Category.BOOKSTORE)
+        assert "specialty coffee" not in result
+        assert "indie bookstore" in result
+        assert "book cafe" in result
+        assert "sea view" in result
+
+    def test_drops_tags_exclusive_to_other_categories_for_bakery(self):
+        tags = ["local bakery", "indie bookstore", "sea view"]
+        result = normalize_theme_tags(tags, category=Category.BAKERY)
+        assert "indie bookstore" not in result
+        assert "local bakery" in result
+        assert "sea view" in result
+
+    def test_never_adds_new_tags(self):
+        tags = ["indie bookstore"]
+        result = normalize_theme_tags(tags, category=Category.BOOKSTORE)
+        assert set(result) <= {"indie bookstore"}
+
+
+class TestValidateLocalizedTextNoHallucination:
+    def test_passes_when_only_known_store_mentioned(self):
+        route_json = make_route_json()
+        validate_localized_text_no_hallucination("STORE_014는 가깝습니다.", route_json)  # no raise
+
+    def test_raises_when_unknown_store_id_mentioned(self):
+        route_json = make_route_json()
+        with pytest.raises(HallucinationError, match="STORE_999"):
+            validate_localized_text_no_hallucination(
+                "STORE_014와 STORE_999를 방문하세요.", route_json
+            )
+
+
+class TestValidateNoDistortedEta:
+    def test_passes_when_eta_matches_known_value(self):
+        route_json = make_route_json(eta_walk_min=6)
+        validate_no_distorted_eta("도보 6분 거리입니다.", route_json)  # no raise
+        validate_no_distorted_eta("A 6-minute walk away.", route_json)  # no raise
+
+    def test_raises_when_eta_does_not_match_known_value(self):
+        route_json = make_route_json(eta_walk_min=6)
+        with pytest.raises(HallucinationError, match="12"):
+            validate_no_distorted_eta("도보 12분 거리입니다.", route_json)
+
+    def test_passes_when_text_has_no_eta_mention(self):
+        route_json = make_route_json(eta_walk_min=6)
+        validate_no_distorted_eta("바다뷰가 아름다운 곳입니다.", route_json)  # no raise

@@ -7,7 +7,7 @@ SPEC-LOCALE-001's spec.md documents its input schema as:
       "route_json": {
         "origin": "string",
         "recommended_stops": [
-          {"store_id", "name", "eta_walk_min", "reason", "theme_match"}
+          {"store_id", "name", "eta_walk_min", "reason", "theme_match", "category"}
         ],
         "route_summary": "string"
       },
@@ -34,7 +34,16 @@ from tests.integration.test_routes_recommend import BASE_REQUEST, make_store, pa
 
 # The exact set of fields SPEC-LOCALE-001 expects inside route_json.
 EXPECTED_ROUTE_JSON_FIELDS = {"origin", "recommended_stops", "route_summary"}
-EXPECTED_RECOMMENDED_STOP_FIELDS = {"store_id", "name", "eta_walk_min", "reason", "theme_match"}
+# ``category`` was added post-hoc so services.llm_orchestration.localize_one_language
+# can apply category-aware theme tag filtering (SPEC-LOCALE-001 Scenario 3).
+EXPECTED_RECOMMENDED_STOP_FIELDS = {
+    "store_id",
+    "name",
+    "eta_walk_min",
+    "reason",
+    "theme_match",
+    "category",
+}
 
 
 class TestRouteDetailStaticSchema:

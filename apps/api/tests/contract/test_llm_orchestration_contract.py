@@ -16,11 +16,14 @@ import httpx
 import pytest
 import respx
 
-from models.route import RankedCandidateStore
+from models.localize import TargetLanguage
+from models.route import RankedCandidateStore, RecommendedStop, RouteDetail
 from models.store import Category, Corridor, ScoreBreakdown
 from services.llm_orchestration import (
     DEFAULT_MODEL,
+    LOCALIZE_TEMPERATURE,
     REASON_GENERATION_TEMPERATURE,
+    call_llm_for_localization,
     call_llm_for_reasons,
 )
 
@@ -115,3 +118,74 @@ async def test_default_llm_call_sends_correct_payload_shape():
     assert "No Hallucination" in system_message["content"]
 
     assert captured_payload["response_format"]["type"] == "json_schema"
+
+
+def make_route_json() -> RouteDetail:
+    return RouteDetail(
+        origin="스페이스워크",
+        recommended_stops=[
+            RecommendedStop(
+                store_id="STORE_014",
+                name="영일대 브레드하우스",
+                eta_walk_min=6,
+                category=Category.BAKERY,
+                reason="스페이스워크에서 도보 6분 거리",
+                theme_match=["sea view", "local bakery"],
+            )
+        ],
+        route_summary="스페이스워크에서 도보 6분 거리의 영일대 브레드하우스 동선입니다.",
+    )
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_default_localize_llm_call_sends_correct_payload_shape():
+    captured_payload = {}
+
+    def capture_request(request: httpx.Request) -> httpx.Response:
+        captured_payload.update(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-test-localize",
+                "object": "chat.completion",
+                "created": 0,
+                "model": DEFAULT_MODEL,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(
+                                {
+                                    "summary": "테스트 요약",
+                                    "theme_tags": ["sea view", "local bakery"],
+                                    "sns_caption": "테스트 캡션",
+                                },
+                                ensure_ascii=False,
+                            ),
+                        },
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            },
+        )
+
+    respx.post("https://api.openai.com/v1/chat/completions").mock(side_effect=capture_request)
+
+    result = await call_llm_for_localization(make_route_json(), TargetLanguage.KO)
+
+    assert result["sns_caption"] == "테스트 캡션"
+
+    assert captured_payload["model"] == DEFAULT_MODEL
+    assert captured_payload["temperature"] == pytest.approx(LOCALIZE_TEMPERATURE)
+    assert 0.5 <= captured_payload["temperature"] <= 0.6
+
+    messages = captured_payload["messages"]
+    system_message = next(m for m in messages if m["role"] == "system")
+    assert "STORE_014" in system_message["content"]
+    assert "No Hallucination" in system_message["content"]
+
+    assert captured_payload["response_format"]["type"] == "json_schema"
+    assert captured_payload["response_format"]["json_schema"]["name"] == "localized_route_copy"

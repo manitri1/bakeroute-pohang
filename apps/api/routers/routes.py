@@ -115,6 +115,7 @@ async def recommend_route(
             eta_walk_min=stores_by_id[stop["store_id"]].eta_walk_min,
             reason=stop["reason"],
             theme_match=stop.get("theme_match", []),
+            category=stores_by_id[stop["store_id"]].category,
         )
         for stop in llm_result["stops"]
         if stop["store_id"] in stores_by_id

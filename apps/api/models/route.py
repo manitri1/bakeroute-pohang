@@ -11,7 +11,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
-from models.store import Corridor, ScoreBreakdown, Store
+from models.store import Category, Corridor, ScoreBreakdown, Store
 
 
 class RankedCandidateStore(Store):
@@ -60,13 +60,24 @@ class PhaseOneStatus(StrEnum):
 
 
 class RecommendedStop(BaseModel):
-    """A single recommended stop within the assembled route."""
+    """A single recommended stop within the assembled route.
+
+    NOTE (schema expansion for SPEC-LOCALE-001 Scenario 3): ``category`` was
+    added so that ``services.llm_orchestration.localize_one_language`` can
+    pass the stop's business category into
+    ``services.validation.normalize_theme_tags``, which drops theme tags
+    that are exclusive to other categories (e.g. a "specialty coffee" tag
+    leaking onto a bookstore stop). Every ``Store`` already carries a
+    ``category`` (models/store.py), so this is a lossless passthrough, not
+    new information invented by this model.
+    """
 
     store_id: str
     name: str
     eta_walk_min: int = Field(..., ge=0)
     reason: str
     theme_match: list[str] = Field(default_factory=list)
+    category: Category
 
 
 class RouteDetail(BaseModel):
