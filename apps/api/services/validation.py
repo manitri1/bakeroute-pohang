@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from models.merchant import MerchantProfile, RecentReview, ResponsePolicy
 from models.route import RankedCandidateStore, RouteDetail
 from models.store import Category, Corridor, ScoreBreakdown, Store
 
@@ -307,6 +308,181 @@ def validate_no_distorted_eta(text: str, route_json: RouteDetail) -> None:
             raise HallucinationError(
                 f"text mentions a walking time of '{value}' minutes which does not "
                 f"match any known eta_walk_min value {sorted(known_etas)}"
+            )
+
+
+#
+# --- SPEC-MERCHANT-001 (Phase 3 merchant multilingual content) validation additions ---
+#
+# Everything below this point supports SPEC-MERCHANT-001 R3 (no hallucination,
+# whitelist-based) and R4 (response_policy scope). Existing SPEC-ROUTE-001 /
+# SPEC-LOCALE-001 functions/signatures above are untouched (DDD PRESERVE
+# requirement).
+
+
+class ResponsePolicyViolationError(ValueError):
+    """Raised when reply text promises a legal/financial commitment (환불,
+    손해배상, etc.) that is not covered by ``response_policy.allowed_actions``
+    (SPEC-MERCHANT-001 R4)."""
+
+
+# Known origin-indicating adjectives used by the "origin" pattern below.
+# Kept as an explicit allowlist (rather than a bare "any 2-10 hangul chars +
+# 산" suffix match) because Pohang's real tourist corridors include actual
+# mountain names ending in "산" (e.g. "내연산", "운제산") that are legitimate
+# SNS/storytelling vocabulary, not origin claims -- see
+# validate_merchant_content_no_hallucination's docstring for the false-positive
+# incident this fixes.
+_ORIGIN_ADJECTIVES: tuple[str, ...] = (
+    "이탈리아",
+    "프랑스",
+    "국내",
+    "수입",
+    "국산",
+    "미국",
+    "일본",
+    "중국",
+    "호주",
+    "뉴질랜드",
+    "스페인",
+    "독일",
+    "베트남",
+    "브라질",
+    "콜롬비아",
+    "에티오피아",
+    "케냐",
+)
+_ORIGIN_ADJECTIVE_ALTERNATION = "|".join(_ORIGIN_ADJECTIVES)
+
+# Best-effort hallucination-prone claim categories, per SPEC-MERCHANT-001 R3
+# and refs/bakeroute_phase_03.md §2 CONSTRAINTS #1 ("원산지, 수상 이력, 고객
+# 수, 저자·출판사 정보 등을 임의로 생성하지 마십시오"). Regex-based, matching
+# the four documented categories; see
+# validate_merchant_content_no_hallucination's docstring for the documented
+# limitation.
+_MERCHANT_HALLUCINATION_PATTERNS: dict[str, re.Pattern[str]] = {
+    # Narrowed to explicit origin-claim contexts (a known origin adjective
+    # immediately followed by "산", "산 원두"/"산 밀가루"/etc., "산지", or the
+    # literal "원산지") rather than a bare "any word ending in 산" suffix
+    # match, which used to false-positive on real Pohang mountain names.
+    "origin": re.compile(
+        rf"원산지"
+        rf"|(?:{_ORIGIN_ADJECTIVE_ALTERNATION})산(?=[\s.,!?]|$)"
+        rf"|[가-힣]{{2,10}}산(?=\s*(?:원두|밀가루|재료|밀))"
+        rf"|산지(?=[\s.,!?]|$)"
+    ),
+    # "동상" (bronze medal) intentionally excluded: it is a homograph of
+    # "동상" (statue/bronze figure), which legitimately appears in
+    # storytelling copy referencing real landmarks (e.g. "이순신 장군 동상"
+    # near Jukdo Market). "수상"/"금상"/"은상"/"1위" are unambiguous enough
+    # to keep.
+    "award": re.compile(r"수상|금상|은상|1위"),
+    "customer_count": re.compile(
+        r"누적\s*(?:방문객|고객)|\d+\s*(?:만|천)?\s*명(?:의)?\s*(?:고객|방문객|손님)"
+    ),
+    # "저자" excludes "저자거리" (a native Korean term for a traditional
+    # market street, notably used around Jukdo Market) via a negative
+    # lookahead, since a bare "저자" match previously false-positived on that
+    # storytelling vocabulary.
+    "author_info": re.compile(r"저자(?!\s*거리)|지은이|출판사|작가\s*소개|지음"),
+}
+
+
+def validate_merchant_content_no_hallucination(
+    text: str,
+    merchant_profile: MerchantProfile,
+    recent_reviews: list[RecentReview],
+) -> None:
+    """Best-effort whitelist-based hallucination check for merchant content
+    (SPEC-MERCHANT-001 R3).
+
+    Unlike ``validate_no_unknown_store_mentions`` (which matches STORE_xxx
+    id-tokens against a candidate-store id set), this validates *free-text*
+    factual claims -- origin, award history, customer counts, and
+    author/publisher info -- against a whitelist built from
+    ``merchant_profile.offerings[].item``/``features`` and
+    ``recent_reviews[].text`` (the only facts the store owner actually
+    submitted; see plan.md §1.1 and R3).
+
+    Raises:
+        HallucinationError: if ``text`` matches one of the four documented
+            claim categories (``_MERCHANT_HALLUCINATION_PATTERNS``) with a
+            phrase that does not appear verbatim anywhere in the whitelist.
+
+    LIMITATION (documented, not a semantic guarantee): this is a regex +
+    substring-whitelist heuristic, not natural language understanding. It
+    can miss paraphrased hallucinations that don't match the literal
+    patterns, and (rarely) flag truthful content if the LLM rephrases a
+    whitelisted fact using different wording than the original input.
+    Callers should treat this as a best-effort safety net, consistent with
+    ``validate_no_exaggeration_phrases``'s documented limitation.
+
+    KNOWN FALSE-POSITIVE FIXES (manager-quality regression, addressed): the
+    patterns are deliberately narrowed to avoid colliding with this
+    project's real Pohang subject matter -- mountain names ending in "산"
+    (e.g. "내연산", "운제산") no longer trigger "origin" unless paired with a
+    recognized origin adjective or an origin-context noun ("원두"/"밀가루"/
+    "재료"/"밀"/"산지"); "동상" (statue, e.g. "이순신 장군 동상") no longer
+    triggers "award"; and "저자거리" (a traditional market street name used
+    around Jukdo Market) no longer triggers "author_info". This narrowing is
+    itself best-effort, not exhaustive -- see
+    ``tests/unit/test_validation.py::TestValidateMerchantContentNoHallucinationFalsePositiveRegressions``
+    for the specific cases this covers.
+    """
+    whitelist_parts = [merchant_profile.name]
+    for offering in merchant_profile.offerings:
+        whitelist_parts.append(offering.item)
+        whitelist_parts.extend(offering.features)
+    whitelist_parts.extend(review.text for review in recent_reviews)
+    whitelist_source = " ".join(whitelist_parts)
+
+    for category, pattern in _MERCHANT_HALLUCINATION_PATTERNS.items():
+        for match in pattern.finditer(text):
+            matched_phrase = match.group(0).strip()
+            if matched_phrase and matched_phrase not in whitelist_source:
+                raise HallucinationError(
+                    f"text contains unverified {category} claim '{matched_phrase}' not "
+                    "present in merchant_profile/recent_reviews whitelist"
+                )
+
+
+# Best-effort legal/financial commitment blocklist, per SPEC-MERCHANT-001 R4
+# and refs/bakeroute_phase_03.md §2 CONSTRAINTS #3. Substring match only,
+# mirroring ``_EXAGGERATION_PHRASES``'s style; see
+# validate_response_policy_compliance's docstring for the documented
+# limitation.
+_RESTRICTED_COMMITMENT_PHRASES: tuple[str, ...] = (
+    "환불",
+    "손해배상",
+    "전액",
+    "무료 재방문",
+    "보상",
+)
+
+
+def validate_response_policy_compliance(reply_text: str, response_policy: ResponsePolicy) -> None:
+    """Best-effort check that ``reply_text`` promises no commitment outside
+    ``response_policy.allowed_actions`` (SPEC-MERCHANT-001 R4).
+
+    Raises:
+        ResponsePolicyViolationError: if ``reply_text`` contains one of
+            ``_RESTRICTED_COMMITMENT_PHRASES`` and that phrase is not itself
+            a substring of any entry in ``response_policy.allowed_actions``.
+
+    LIMITATION (documented, not a semantic guarantee): plain substring
+    blocklist/whitelist match, not a legal/financial-claim parser. It cannot
+    detect paraphrased commitments (e.g. "돈을 돌려드리겠습니다" instead of
+    "환불") and may under- or over-flag phrasing outside the fixed
+    vocabulary. Mirrors the same documented limitation as
+    ``validate_no_exaggeration_phrases``.
+    """
+    for phrase in _RESTRICTED_COMMITMENT_PHRASES:
+        if phrase in reply_text and not any(
+            phrase in action for action in response_policy.allowed_actions
+        ):
+            raise ResponsePolicyViolationError(
+                f"reply text contains restricted commitment phrase '{phrase}' not covered "
+                f"by response_policy.allowed_actions {response_policy.allowed_actions}"
             )
 
 

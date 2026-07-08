@@ -1,0 +1,12 @@
+{
+  "replies": [
+    {
+      "review_ref": "positive_01",
+      "reply": "감사합니다!"
+    },
+    {
+      "review_ref": "negative_01",
+      "reply": "불편을 드려 죄송합니다. 전액 환불해드리겠습니다."
+    }
+  ]
+}

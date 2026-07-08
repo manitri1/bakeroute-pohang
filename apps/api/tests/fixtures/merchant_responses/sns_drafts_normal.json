@@ -1,0 +1,16 @@
+{
+  "drafts": [
+    {
+      "type": "short_promo",
+      "text": "매일 아침 직접 반죽하는 소금빵, 지금 만나보세요."
+    },
+    {
+      "type": "seasonal_event",
+      "text": "여름 한정 시즌 이벤트, 소금빵과 함께하는 바다뷰 브레이크"
+    },
+    {
+      "type": "storytelling",
+      "text": "겉바속촉 소금빵 한 조각에 담긴 아침의 정성 이야기"
+    }
+  ]
+}

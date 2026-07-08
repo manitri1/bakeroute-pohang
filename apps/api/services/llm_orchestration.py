@@ -21,13 +21,27 @@ from models.localize import (
     PhaseTwoStatus,
     TargetLanguage,
 )
+from models.merchant import (
+    LocalizedOfferingItem,
+    MerchantContentResponse,
+    MerchantProfile,
+    OfferingLocalization,
+    Phase3Status,
+    RecentReview,
+    ResponsePolicy,
+    ReviewReply,
+    SnsDraft,
+    SnsDraftType,
+)
 from models.route import RankedCandidateStore, RouteDetail
 from models.store import Category
 from services.validation import (
     normalize_theme_tags,
     validate_localized_text_no_hallucination,
+    validate_merchant_content_no_hallucination,
     validate_no_distorted_eta,
     validate_no_exaggeration_phrases,
+    validate_response_policy_compliance,
 )
 
 # Master system prompt, reproduced verbatim from refs/bakeroute_phase_01.md §2.
@@ -419,3 +433,604 @@ async def localize_all_languages(
         else:
             results.append(item)
     return results
+
+
+#
+# --- SPEC-MERCHANT-001 (Phase 3 merchant multilingual content) additions ---
+#
+# Everything below reproduces refs/bakeroute_phase_03.md §2 and implements
+# the offering/SNS/review-reply 3-triad pipeline (R1, R2). Unlike
+# SYSTEM_PROMPT_TEMPLATE/LOCALIZE_SYSTEM_PROMPT_TEMPLATE above (a single
+# system prompt per phase), Phase 3's master prompt bundles 3 steps with 3
+# different Temperatures (0.3 / 0.6~0.7 / 0.3~0.4) into ONE prompt; a single
+# LLM call cannot honor 3 different Temperatures, so plan.md §1.3 (option A)
+# splits it into 3 independently-callable system prompts/functions below,
+# each excerpting only its own Step + the CONSTRAINTS relevant to it. Each
+# triad follows the exact same DI pattern as call_llm_for_reasons /
+# call_llm_for_localization above (render_* -> call_llm_for_* ->
+# _default_*_llm_call). Nothing above this point is modified (DDD PRESERVE
+# requirement).
+
+# --- Step 1: offering localization (per target language) ---
+
+MERCHANT_OFFERING_SYSTEM_PROMPT_TEMPLATE = """# [SYSTEM ROLE]
+당신은 포항 로컬 카페·베이커리·독립서점 사장님을 위한 'BakeRoute 소상공인 AX 어시스턴트'입니다.
+당신의 임무는 사장님이 입력한 매장 정보만을 근거로, 관광객 대응용 다국어 상품 설명을 작성하는 것입니다. 당신이 만든 모든 결과물은 사장님의 승인 전까지 외부에 노출되지 않습니다.
+
+# [CONTEXT VARIABLES]
+- 매장 프로필 (Merchant Profile): {{ MERCHANT_PROFILE }} (매장명, 업종(business_type: cafe/bakery/bookstore), 상품 리스트)
+- 업종별 설명 지침 (Offering Focus Instruction): {{ OFFERING_FOCUS_INSTRUCTION }}
+- 브랜드 톤 (Brand Tone): {{ BRAND_TONE }}
+- 대상 언어 (Target Language): {{ TARGET_LANGUAGE }}
+
+# [CORE TASK - Step 1: 다국어 상품 설명 생성]
+{{ MERCHANT_PROFILE }}의 offerings 목록 각 항목을 {{ TARGET_LANGUAGE }}로 번역·설명하십시오. {{ OFFERING_FOCUS_INSTRUCTION }} 제공되지 않은 원재료, 알레르기 정보, 원산지, 저자·출판 정보를 추가하지 마십시오.
+
+# [CONSTRAINTS & RULES (제약 및 규칙)]
+1. {{ MERCHANT_PROFILE }}에 없는 사실(원산지, 수상 이력, 고객 수, 저자·출판사 정보 등)을 임의로 생성하지 마십시오. (No Hallucination)
+2. 모든 최종 출력은 승인 대기열 UI가 즉시 렌더링할 수 있도록 엄격한 JSON 스키마를 준수해야 합니다.
+"""
+
+OFFERING_LOCALIZATION_TEMPERATURE = 0.3
+
+_MERCHANT_OFFERING_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
+    "name": "merchant_offering_localization",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "item": {"type": "string"},
+                        "description": {"type": "string"},
+                    },
+                    "required": ["item", "description"],
+                },
+            }
+        },
+        "required": ["items"],
+    },
+}
+
+
+def _offering_focus_instruction(business_type: Category) -> str:
+    """Pure function: cafe/bakery -> ingredient/taste focus, bookstore ->
+    plot-summary/recommendation-reason focus (plan.md §1.1, spec.md R1).
+
+    Deliberately a data-driven return-value lookup, not an if/else branch
+    threaded through the calling code, per manager-strategy's approved
+    design decision #2.
+    """
+    if business_type == Category.BOOKSTORE:
+        return "독립서점이므로 큐레이션 도서의 줄거리 요약과 추천 이유를 중심으로 작성하십시오."
+    return "카페/베이커리이므로 메뉴의 재료·맛 특징을 중심으로 작성하십시오."
+
+
+def render_merchant_offering_system_prompt(
+    merchant_profile: MerchantProfile,
+    brand_tone: str,
+    target_language: TargetLanguage,
+) -> str:
+    """Substitute CONTEXT VARIABLES into MERCHANT_OFFERING_SYSTEM_PROMPT_TEMPLATE.
+
+    Uses ``str.replace`` (not ``str.format``), matching
+    ``render_localize_system_prompt``'s reasoning: the rendered payload
+    embeds a JSON-serialized ``MerchantProfile``, which would require
+    escaping literal braces for ``str.format()``. Pure function.
+    """
+    merchant_profile_json = json.dumps(merchant_profile.model_dump(mode="json"), ensure_ascii=False)
+    rendered = MERCHANT_OFFERING_SYSTEM_PROMPT_TEMPLATE.replace(
+        "{{ MERCHANT_PROFILE }}", merchant_profile_json
+    )
+    rendered = rendered.replace(
+        "{{ OFFERING_FOCUS_INSTRUCTION }}",
+        _offering_focus_instruction(merchant_profile.business_type),
+    )
+    rendered = rendered.replace("{{ BRAND_TONE }}", brand_tone)
+    rendered = rendered.replace("{{ TARGET_LANGUAGE }}", target_language.value)
+    return rendered
+
+
+async def _default_merchant_offering_llm_call(
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    model: str,
+) -> str:
+    """Thin OpenAI Chat Completions wrapper for Step 1 (offering localization).
+
+    Kept separate from the other ``_default_*_llm_call`` functions because it
+    must attach ``_MERCHANT_OFFERING_RESPONSE_JSON_SCHEMA`` specifically.
+    Swappable via dependency injection (``call_llm_for_merchant_offering(...,
+    llm_call=fake)``) in unit tests.
+    """
+    client = AsyncOpenAI()
+    response = await client.chat.completions.create(
+        model=model,
+        temperature=temperature,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        response_format={
+            "type": "json_schema",
+            "json_schema": _MERCHANT_OFFERING_RESPONSE_JSON_SCHEMA,
+        },
+    )
+    content = response.choices[0].message.content
+    if content is None:
+        raise ValueError("LLM response contained no content")
+    return content
+
+
+async def call_llm_for_merchant_offering(
+    merchant_profile: MerchantProfile,
+    brand_tone: str,
+    target_language: TargetLanguage,
+    *,
+    model: str = DEFAULT_MODEL,
+    llm_call: LLMCallFn | None = None,
+) -> dict[str, Any]:
+    """Call the LLM to localize ``merchant_profile.offerings`` into a single
+    ``target_language`` (SPEC-MERCHANT-001 R1, Step 1).
+
+    Returns the parsed JSON dict:
+    ``{"items": [{"item": str, "description": str}, ...]}``.
+    """
+    system_prompt = render_merchant_offering_system_prompt(
+        merchant_profile, brand_tone, target_language
+    )
+    user_prompt = (
+        "위 컨텍스트를 바탕으로 지정된 JSON 스키마에 맞춰 다국어 상품 설명을 생성하십시오."
+    )
+
+    call_fn = llm_call or _default_merchant_offering_llm_call
+    raw_content = await call_fn(
+        system_prompt, user_prompt, OFFERING_LOCALIZATION_TEMPERATURE, model
+    )
+    return json.loads(raw_content)
+
+
+async def _generate_offering_localization_for_language(
+    merchant_profile: MerchantProfile,
+    brand_tone: str,
+    target_language: TargetLanguage,
+    recent_reviews: list[RecentReview],
+    *,
+    model: str = DEFAULT_MODEL,
+    llm_call: LLMCallFn | None = None,
+) -> OfferingLocalization:
+    """Run Step 1 for a single language: LLM call -> hallucination validation.
+
+    Never raises: any failure (LLM error, malformed JSON, missing keys,
+    hallucination) is caught and reported as
+    ``OfferingLocalization(status=ERROR)`` so a single language's failure
+    cannot abort the other languages' ``asyncio.gather`` batch in
+    ``generate_offering_localization_all_languages`` (SPEC-MERCHANT-001
+    plan.md §1.3, mirroring SPEC-LOCALE-001's partial-success handling).
+    """
+    try:
+        raw = await call_llm_for_merchant_offering(
+            merchant_profile, brand_tone, target_language, model=model, llm_call=llm_call
+        )
+        items: list[LocalizedOfferingItem] = []
+        for raw_item in raw["items"]:
+            description = raw_item["description"]
+            validate_merchant_content_no_hallucination(
+                description, merchant_profile, recent_reviews
+            )
+            items.append(LocalizedOfferingItem(item=raw_item["item"], description=description))
+
+        return OfferingLocalization(
+            language=target_language, items=items, status=Phase3Status.SUCCESS
+        )
+    except Exception:
+        return OfferingLocalization(language=target_language, status=Phase3Status.ERROR)
+
+
+async def generate_offering_localization_all_languages(
+    merchant_profile: MerchantProfile,
+    brand_tone: str,
+    target_languages: list[TargetLanguage],
+    recent_reviews: list[RecentReview],
+    *,
+    model: str = DEFAULT_MODEL,
+    llm_call: LLMCallFn | None = None,
+) -> list[OfferingLocalization]:
+    """Localize ``merchant_profile.offerings`` into every language in
+    ``target_languages`` in parallel via ``asyncio.gather`` (SPEC-MERCHANT-001
+    R1), mirroring ``localize_all_languages``.
+
+    ``return_exceptions=True`` is defensive:
+    ``_generate_offering_localization_for_language`` already catches all of
+    its own errors and returns a ``status=ERROR`` result, but ``gather`` is
+    still configured this way so an unexpected exception escaping that
+    try/except cannot abort sibling language tasks.
+    """
+    tasks = [
+        _generate_offering_localization_for_language(
+            merchant_profile, brand_tone, language, recent_reviews, model=model, llm_call=llm_call
+        )
+        for language in target_languages
+    ]
+    gathered = await asyncio.gather(*tasks, return_exceptions=True)
+
+    results: list[OfferingLocalization] = []
+    for language, item in zip(target_languages, gathered, strict=True):
+        if isinstance(item, BaseException):
+            results.append(OfferingLocalization(language=language, status=Phase3Status.ERROR))
+        else:
+            results.append(item)
+    return results
+
+
+# --- Step 2: SNS draft generation (3 types, brand-tone driven, not per-language) ---
+
+MERCHANT_SNS_SYSTEM_PROMPT_TEMPLATE = """# [SYSTEM ROLE]
+당신은 포항 로컬 카페·베이커리·독립서점 사장님을 위한 'BakeRoute 소상공인 AX 어시스턴트'입니다.
+당신의 임무는 사장님이 입력한 매장 정보만을 근거로, 관광객 대응용 SNS 게시글 초안을 작성하는 것입니다. 당신이 만든 모든 결과물은 사장님의 승인 전까지 외부에 노출되지 않습니다.
+
+# [CONTEXT VARIABLES]
+- 매장 프로필 (Merchant Profile): {{ MERCHANT_PROFILE }}
+- 브랜드 톤 (Brand Tone): {{ BRAND_TONE }}
+
+# [CORE TASK - Step 2: SNS 게시글 초안 3종 생성]
+{{ BRAND_TONE }}에 맞춰 관광객 타깃 SNS 게시글 3종(짧은 홍보형 short_promo, 시즌 이벤트형 seasonal_event, 스토리텔링형 storytelling)을 작성하십시오. 검증되지 않은 수상 이력·순위·통계는 언급하지 마십시오.
+
+# [CONSTRAINTS & RULES (제약 및 규칙)]
+1. {{ MERCHANT_PROFILE }}에 없는 사실(원산지, 수상 이력, 고객 수 등)을 임의로 생성하지 마십시오. (No Hallucination)
+2. 모든 최종 출력은 승인 대기열 UI가 즉시 렌더링할 수 있도록 엄격한 JSON 스키마를 준수해야 합니다.
+"""
+
+SNS_DRAFT_TEMPERATURE = 0.65
+
+_MERCHANT_SNS_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
+    "name": "merchant_sns_drafts",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "drafts": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": ["short_promo", "seasonal_event", "storytelling"],
+                        },
+                        "text": {"type": "string"},
+                    },
+                    "required": ["type", "text"],
+                },
+            }
+        },
+        "required": ["drafts"],
+    },
+}
+
+
+def render_merchant_sns_system_prompt(merchant_profile: MerchantProfile, brand_tone: str) -> str:
+    """Substitute CONTEXT VARIABLES into MERCHANT_SNS_SYSTEM_PROMPT_TEMPLATE. Pure function."""
+    merchant_profile_json = json.dumps(merchant_profile.model_dump(mode="json"), ensure_ascii=False)
+    rendered = MERCHANT_SNS_SYSTEM_PROMPT_TEMPLATE.replace(
+        "{{ MERCHANT_PROFILE }}", merchant_profile_json
+    )
+    rendered = rendered.replace("{{ BRAND_TONE }}", brand_tone)
+    return rendered
+
+
+async def _default_merchant_sns_llm_call(
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    model: str,
+) -> str:
+    """Thin OpenAI Chat Completions wrapper for Step 2 (SNS drafts).
+
+    Kept separate from the other ``_default_*_llm_call`` functions because it
+    must attach ``_MERCHANT_SNS_RESPONSE_JSON_SCHEMA`` specifically.
+    """
+    client = AsyncOpenAI()
+    response = await client.chat.completions.create(
+        model=model,
+        temperature=temperature,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        response_format={"type": "json_schema", "json_schema": _MERCHANT_SNS_RESPONSE_JSON_SCHEMA},
+    )
+    content = response.choices[0].message.content
+    if content is None:
+        raise ValueError("LLM response contained no content")
+    return content
+
+
+async def call_llm_for_merchant_sns(
+    merchant_profile: MerchantProfile,
+    brand_tone: str,
+    *,
+    model: str = DEFAULT_MODEL,
+    llm_call: LLMCallFn | None = None,
+) -> dict[str, Any]:
+    """Call the LLM to generate the 3 SNS drafts (SPEC-MERCHANT-001 R2, Step 2).
+
+    Returns the parsed JSON dict: ``{"drafts": [{"type": str, "text": str}, ...]}``.
+    """
+    system_prompt = render_merchant_sns_system_prompt(merchant_profile, brand_tone)
+    user_prompt = (
+        "위 컨텍스트를 바탕으로 지정된 JSON 스키마에 맞춰 SNS 게시글 초안 3종을 생성하십시오."
+    )
+
+    call_fn = llm_call or _default_merchant_sns_llm_call
+    raw_content = await call_fn(system_prompt, user_prompt, SNS_DRAFT_TEMPERATURE, model)
+    return json.loads(raw_content)
+
+
+async def generate_merchant_sns_drafts(
+    merchant_profile: MerchantProfile,
+    brand_tone: str,
+    recent_reviews: list[RecentReview] | None = None,
+    *,
+    model: str = DEFAULT_MODEL,
+    llm_call: LLMCallFn | None = None,
+) -> list[SnsDraft]:
+    """Run Step 2 end-to-end: LLM call -> hallucination validation per draft.
+
+    Unlike Step 1 (per-language partial success), Step 2 is a single call
+    covering all 3 draft types; any hallucination raises and propagates
+    (caller -- ``generate_merchant_content`` -- surfaces this as a total
+    Step 2 failure, per manager-strategy's approved design decision #6).
+    ``recent_reviews`` (optional) only widens the hallucination whitelist so
+    a draft that legitimately paraphrases a customer review is not
+    incorrectly flagged; it does not change what Step 2 generates.
+    """
+    raw = await call_llm_for_merchant_sns(
+        merchant_profile, brand_tone, model=model, llm_call=llm_call
+    )
+    whitelist_reviews = recent_reviews or []
+    drafts: list[SnsDraft] = []
+    for raw_draft in raw["drafts"]:
+        text = raw_draft["text"]
+        validate_merchant_content_no_hallucination(text, merchant_profile, whitelist_reviews)
+        drafts.append(SnsDraft(type=SnsDraftType(raw_draft["type"]), text=text))
+    return drafts
+
+
+# --- Step 3: review-reply drafting ---
+
+MERCHANT_REVIEW_REPLY_SYSTEM_PROMPT_TEMPLATE = """# [SYSTEM ROLE]
+당신은 포항 로컬 카페·베이커리·독립서점 사장님을 위한 'BakeRoute 소상공인 AX 어시스턴트'입니다.
+당신의 임무는 사장님이 입력한 매장 정보와 실제 대응 방침만을 근거로, 최근 리뷰에 대한 정중한 응대 문안을 작성하는 것입니다. 당신이 만든 모든 결과물은 사장님의 승인 전까지 외부에 노출되지 않습니다.
+
+# [CONTEXT VARIABLES]
+- 매장 프로필 (Merchant Profile): {{ MERCHANT_PROFILE }}
+- 최근 리뷰 (Recent Reviews): {{ RECENT_REVIEWS }} (각 항목에 review_ref, rating, text, sentiment 포함)
+- 매장 대응 방침 (Response Policy): {{ RESPONSE_POLICY }} (사장님이 실제로 약속 가능한 조치만 포함)
+
+# [CORE TASK - Step 3: 리뷰 응대 문안 제안]
+{{ RECENT_REVIEWS }}의 각 항목에 대해 review_ref를 그대로 사용해 감정 라벨(긍정/부정)에 따라 정중한 응대 문안을 작성하십시오. 부정 리뷰 응대 시 {{ RESPONSE_POLICY }}에 명시된 조치만 언급하고, 사장님이 약속하지 않은 보상·조치를 임의로 제안하지 마십시오.
+
+# [CONSTRAINTS & RULES (제약 및 규칙)]
+1. {{ MERCHANT_PROFILE }}과 {{ RECENT_REVIEWS }}에 없는 사실을 임의로 생성하지 마십시오. (No Hallucination)
+2. 리뷰 응대 문안에서 법적/금전적 약속(환불율, 손해배상 등)은 {{ RESPONSE_POLICY }}에 명시된 범위를 초과하지 마십시오.
+3. 모든 최종 출력은 승인 대기열 UI가 즉시 렌더링할 수 있도록 엄격한 JSON 스키마를 준수해야 합니다.
+"""
+
+REVIEW_REPLY_TEMPERATURE = 0.35
+
+_MERCHANT_REVIEW_REPLY_RESPONSE_JSON_SCHEMA: dict[str, Any] = {
+    "name": "merchant_review_replies",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "replies": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "review_ref": {"type": "string"},
+                        "reply": {"type": "string"},
+                    },
+                    "required": ["review_ref", "reply"],
+                },
+            }
+        },
+        "required": ["replies"],
+    },
+}
+
+
+def _assign_review_refs(recent_reviews: list[RecentReview]) -> list[dict[str, Any]]:
+    """Deterministically assign ``{sentiment}_{NN}`` refs (e.g. ``positive_01``),
+    matching refs/bakeroute_phase_03.md §3 Output Data's ``review_ref`` naming.
+
+    Computed here (not left to the LLM) so ``review_ref`` values are always
+    stable/reproducible; the LLM is only asked to echo the ref it was given
+    (see MERCHANT_REVIEW_REPLY_SYSTEM_PROMPT_TEMPLATE Step 3 instruction).
+    """
+    counters: dict[str, int] = {}
+    enriched: list[dict[str, Any]] = []
+    for review in recent_reviews:
+        sentiment_key = review.sentiment.value
+        counters[sentiment_key] = counters.get(sentiment_key, 0) + 1
+        enriched.append(
+            {
+                "review_ref": f"{sentiment_key}_{counters[sentiment_key]:02d}",
+                "rating": review.rating,
+                "text": review.text,
+                "sentiment": sentiment_key,
+            }
+        )
+    return enriched
+
+
+def render_merchant_review_reply_system_prompt(
+    merchant_profile: MerchantProfile,
+    recent_reviews: list[RecentReview],
+    response_policy: ResponsePolicy,
+) -> str:
+    """Substitute CONTEXT VARIABLES into MERCHANT_REVIEW_REPLY_SYSTEM_PROMPT_TEMPLATE.
+
+    ``recent_reviews`` is enriched with deterministic ``review_ref`` values
+    (``_assign_review_refs``) before being embedded, so the LLM only needs to
+    echo the given ref rather than invent one. Pure function.
+    """
+    merchant_profile_json = json.dumps(merchant_profile.model_dump(mode="json"), ensure_ascii=False)
+    recent_reviews_json = json.dumps(_assign_review_refs(recent_reviews), ensure_ascii=False)
+    response_policy_json = json.dumps(response_policy.model_dump(mode="json"), ensure_ascii=False)
+
+    rendered = MERCHANT_REVIEW_REPLY_SYSTEM_PROMPT_TEMPLATE.replace(
+        "{{ MERCHANT_PROFILE }}", merchant_profile_json
+    )
+    rendered = rendered.replace("{{ RECENT_REVIEWS }}", recent_reviews_json)
+    rendered = rendered.replace("{{ RESPONSE_POLICY }}", response_policy_json)
+    return rendered
+
+
+async def _default_merchant_review_reply_llm_call(
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float,
+    model: str,
+) -> str:
+    """Thin OpenAI Chat Completions wrapper for Step 3 (review replies).
+
+    Kept separate from the other ``_default_*_llm_call`` functions because it
+    must attach ``_MERCHANT_REVIEW_REPLY_RESPONSE_JSON_SCHEMA`` specifically.
+    """
+    client = AsyncOpenAI()
+    response = await client.chat.completions.create(
+        model=model,
+        temperature=temperature,
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        response_format={
+            "type": "json_schema",
+            "json_schema": _MERCHANT_REVIEW_REPLY_RESPONSE_JSON_SCHEMA,
+        },
+    )
+    content = response.choices[0].message.content
+    if content is None:
+        raise ValueError("LLM response contained no content")
+    return content
+
+
+async def call_llm_for_merchant_review_reply(
+    merchant_profile: MerchantProfile,
+    recent_reviews: list[RecentReview],
+    response_policy: ResponsePolicy,
+    *,
+    model: str = DEFAULT_MODEL,
+    llm_call: LLMCallFn | None = None,
+) -> dict[str, Any]:
+    """Call the LLM to draft review replies (SPEC-MERCHANT-001 R2, Step 3).
+
+    Returns the parsed JSON dict:
+    ``{"replies": [{"review_ref": str, "reply": str}, ...]}``.
+    """
+    system_prompt = render_merchant_review_reply_system_prompt(
+        merchant_profile, recent_reviews, response_policy
+    )
+    user_prompt = "위 컨텍스트를 바탕으로 지정된 JSON 스키마에 맞춰 리뷰 응대 문안을 생성하십시오."
+
+    call_fn = llm_call or _default_merchant_review_reply_llm_call
+    raw_content = await call_fn(system_prompt, user_prompt, REVIEW_REPLY_TEMPERATURE, model)
+    return json.loads(raw_content)
+
+
+async def generate_merchant_review_replies(
+    merchant_profile: MerchantProfile,
+    recent_reviews: list[RecentReview],
+    response_policy: ResponsePolicy,
+    *,
+    model: str = DEFAULT_MODEL,
+    llm_call: LLMCallFn | None = None,
+) -> list[ReviewReply]:
+    """Run Step 3 end-to-end: LLM call -> hallucination + response_policy validation.
+
+    Any validation failure (hallucination or an out-of-policy commitment)
+    raises and propagates -- Step 3, like Step 2, is a single call with no
+    per-item partial success (manager-strategy's approved design decision #6).
+    """
+    raw = await call_llm_for_merchant_review_reply(
+        merchant_profile, recent_reviews, response_policy, model=model, llm_call=llm_call
+    )
+    replies: list[ReviewReply] = []
+    for raw_reply in raw["replies"]:
+        reply_text = raw_reply["reply"]
+        validate_merchant_content_no_hallucination(reply_text, merchant_profile, recent_reviews)
+        validate_response_policy_compliance(reply_text, response_policy)
+        replies.append(ReviewReply(review_ref=raw_reply["review_ref"], reply=reply_text))
+    return replies
+
+
+# --- Orchestration merge (Step 1 + Step 2 + Step 3 in parallel) ---
+
+
+async def generate_merchant_content(
+    merchant_profile: MerchantProfile,
+    brand_tone: str,
+    target_languages: list[TargetLanguage],
+    recent_reviews: list[RecentReview],
+    response_policy: ResponsePolicy,
+    *,
+    model: str = DEFAULT_MODEL,
+    llm_call: LLMCallFn | None = None,
+) -> MerchantContentResponse:
+    """Run the full Phase 3 pipeline: Step 1 (per-language) + Step 2 + Step 3,
+    all concurrently via a single ``asyncio.gather`` (SPEC-MERCHANT-001 R1,
+    R2; manager-strategy's approved design decision #6).
+
+    Step 1 allows per-language partial success/failure (its own internal
+    ``asyncio.gather`` in ``generate_offering_localization_all_languages``
+    never raises). Step 2/Step 3 have no partial-success concept (each is a
+    single non-language-partitioned call); a hallucination or
+    response_policy violation there raises and propagates out of this
+    function entirely, for the router to translate into an HTTP 502.
+    """
+    offering_task = generate_offering_localization_all_languages(
+        merchant_profile,
+        brand_tone,
+        target_languages,
+        recent_reviews,
+        model=model,
+        llm_call=llm_call,
+    )
+    sns_task = generate_merchant_sns_drafts(
+        merchant_profile, brand_tone, recent_reviews, model=model, llm_call=llm_call
+    )
+    review_task = generate_merchant_review_replies(
+        merchant_profile, recent_reviews, response_policy, model=model, llm_call=llm_call
+    )
+
+    offering_result, sns_result, review_result = await asyncio.gather(
+        offering_task, sns_task, review_task, return_exceptions=True
+    )
+
+    # Step 1 (generate_offering_localization_all_languages) never raises by
+    # design (each language's failure is caught individually); re-raising
+    # here if it somehow ever does is defensive, not expected in practice.
+    if isinstance(offering_result, BaseException):
+        raise offering_result
+    if isinstance(sns_result, BaseException):
+        raise sns_result
+    if isinstance(review_result, BaseException):
+        raise review_result
+
+    phase_3_status = (
+        Phase3Status.SUCCESS
+        if all(item.status == Phase3Status.SUCCESS for item in offering_result)
+        else Phase3Status.ERROR
+    )
+
+    return MerchantContentResponse(
+        phase_3_status=phase_3_status,
+        offering_localization=offering_result,
+        sns_drafts=sns_result,
+        review_replies=review_result,
+    )

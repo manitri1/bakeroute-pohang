@@ -1,0 +1,16 @@
+{
+  "drafts": [
+    {
+      "type": "short_promo",
+      "text": "누적 방문객 10만 명이 찾은 인기 매장"
+    },
+    {
+      "type": "seasonal_event",
+      "text": "여름 한정 이벤트"
+    },
+    {
+      "type": "storytelling",
+      "text": "이야기"
+    }
+  ]
+}
