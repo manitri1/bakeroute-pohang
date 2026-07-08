@@ -9,6 +9,7 @@ rather than defining a new enum, per plan.md §1.1 ("신규 BusinessType enum을
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
@@ -138,6 +139,20 @@ class MerchantContentRequest(BaseModel):
     response_policy: ResponsePolicy = Field(default_factory=ResponsePolicy)
 
 
+class ApprovalStatus(StrEnum):
+    """Approval-gate state machine states (SPEC-APPROVAL-GATE-001 G1/G2).
+
+    ``PENDING_OWNER_REVIEW`` reuses ``APPROVAL_STATUS_PENDING_OWNER_REVIEW``'s
+    string value so that ``MerchantContentResponse.approval_status``'s frozen
+    ``Literal["pending_owner_review"]`` (SPEC-MERCHANT-001) and this enum
+    member always agree on the wire value.
+    """
+
+    PENDING_OWNER_REVIEW = APPROVAL_STATUS_PENDING_OWNER_REVIEW
+    APPROVED = "approved"
+    REJECTED = "rejected"
+
+
 class MerchantContentResponse(BaseModel):
     """Final response returned by ``POST /api/merchant/generate-content``.
 
@@ -154,3 +169,27 @@ class MerchantContentResponse(BaseModel):
     offering_localization: list[OfferingLocalization] = Field(default_factory=list)
     sns_drafts: list[SnsDraft] = Field(default_factory=list)
     review_replies: list[ReviewReply] = Field(default_factory=list)
+
+
+class MerchantContentRecord(BaseModel):
+    """A stored, stateful merchant-content record (SPEC-APPROVAL-GATE-001 G1/G2).
+
+    Unlike ``MerchantContentResponse`` (SPEC-MERCHANT-001's frozen output
+    contract -- never modified by this SPEC), this model represents the
+    persisted approval-queue entry: a ``content_id``/``store_id`` identity, a
+    *mutable* ``approval_status`` (unlike the response's frozen literal), and
+    a ``created_at`` timestamp, layered on top of the same content payload
+    (``offering_localization``/``sns_drafts``/``review_replies``).
+
+    ``@SPEC:APPROVAL-GATE-001-G1`` -- ``services.merchant_content_store``
+    guarantees every record is first persisted with
+    ``approval_status=ApprovalStatus.PENDING_OWNER_REVIEW``.
+    """
+
+    content_id: str
+    store_id: str
+    approval_status: ApprovalStatus
+    offering_localization: list[OfferingLocalization] = Field(default_factory=list)
+    sns_drafts: list[SnsDraft] = Field(default_factory=list)
+    review_replies: list[ReviewReply] = Field(default_factory=list)
+    created_at: datetime
