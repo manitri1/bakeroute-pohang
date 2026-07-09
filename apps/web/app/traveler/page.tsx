@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
+import dynamic from "next/dynamic";
 import { type FormEvent, useRef, useState } from "react";
 
 import { LanguageTabs } from "@/components/LanguageTabs";
@@ -26,6 +27,11 @@ import type {
   RouteDetail,
   RouteRecommendationRequest,
 } from "@/lib/types";
+
+const RouteMap = dynamic(
+  () => import("@/components/RouteMap").then((m) => m.RouteMap),
+  { ssr: false },
+);
 
 const CORRIDOR_OPTIONS: Array<{ value: Corridor; label: string }> = [
   {
@@ -124,6 +130,7 @@ export default function TravelerPage() {
   >(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState<string | null>(null);
   const submittingRef = useRef(false);
 
   const recommendMutation = useMutation({
@@ -183,6 +190,21 @@ export default function TravelerPage() {
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
+    }
+  }
+
+  async function handleShare() {
+    const text = localizedResults?.[0]?.sns_caption;
+    if (!text) return;
+    if (navigator.share) {
+      try {
+        await navigator.share({ text });
+      } catch {
+        // user cancelled - no-op
+      }
+    } else if (navigator.clipboard) {
+      await navigator.clipboard.writeText(text);
+      setShareFeedback("복사되었습니다.");
     }
   }
 
@@ -304,19 +326,51 @@ export default function TravelerPage() {
         </p>
       )}
 
-      {!isLoading && stops && stops.length > 0 && (
-        <div className="flex flex-col gap-4">
-          <h2 className="text-lg font-semibold">추천 매장</h2>
-          {stops.map((stop) => (
-            <RouteCard key={stop.store_id} stop={stop} />
-          ))}
+      {!isLoading && localizedResults && localizedResults.length > 0 && (
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold">다국어 소개</h2>
+            <div className="flex flex-col items-end gap-1">
+              <Button type="button" variant="outline" onClick={handleShare}>
+                공유하기
+              </Button>
+              {shareFeedback && (
+                <p className="text-xs text-muted-foreground">
+                  {shareFeedback}
+                </p>
+              )}
+            </div>
+          </div>
+          <LanguageTabs results={localizedResults} />
         </div>
       )}
 
-      {!isLoading && localizedResults && localizedResults.length > 0 && (
-        <div className="flex flex-col gap-3">
-          <h2 className="text-lg font-semibold">다국어 소개</h2>
-          <LanguageTabs results={localizedResults} />
+      {!isLoading && stops && stops.length > 0 && (
+        <RouteMap
+          origin={{
+            lat: Number(form.spot_lat),
+            lon: Number(form.spot_lon),
+            label: form.tourist_spot,
+          }}
+          stops={stops.map((s) => ({
+            storeId: s.store_id,
+            lat: s.lat,
+            lon: s.lon,
+            label: s.name,
+          }))}
+        />
+      )}
+
+      {!isLoading && stops && stops.length > 0 && (
+        <div className="flex flex-col gap-4">
+          <h2 className="text-lg font-semibold">추천 매장</h2>
+          {stops.map((stop, index) => (
+            <RouteCard
+              key={stop.store_id}
+              stop={stop}
+              sequenceNumber={index + 1}
+            />
+          ))}
         </div>
       )}
     </div>

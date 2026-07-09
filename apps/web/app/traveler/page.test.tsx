@@ -10,6 +10,14 @@ import type {
   RouteRecommendationResponse,
 } from "@/lib/types";
 
+// RouteMap (Section C) is dynamically imported with `ssr: false` and renders
+// real Leaflet, which jsdom cannot meaningfully evaluate. These tests only
+// cover the traveler page's data flow, not map internals (see
+// components/RouteMap.test.tsx for that), so the component is stubbed here.
+vi.mock("@/components/RouteMap", () => ({
+  RouteMap: () => <div data-testid="route-map-stub" />,
+}));
+
 const recommendResponse: RouteRecommendationResponse = {
   phase_1_status: "success",
   corridor_id: "CORRIDOR_01_SPACEWALK_YEONGILDAE",
@@ -23,6 +31,9 @@ const recommendResponse: RouteRecommendationResponse = {
         reason: "인근에서 가장 평점이 높은 베이커리입니다.",
         theme_match: ["오션뷰"],
         category: "bakery",
+        review_score: 4.5,
+        lat: 36.0518,
+        lon: 129.3884,
       },
     ],
     route_summary: "스페이스워크에서 시작하는 도보 동선입니다.",
@@ -89,7 +100,7 @@ describe("TravelerPage", () => {
     renderWithClient(<TravelerPage />);
     await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
 
-    expect(await screen.findByText("영일대 베이커리")).toBeInTheDocument();
+    expect(await screen.findByText(/영일대 베이커리/)).toBeInTheDocument();
     expect(
       await screen.findByText("포항 바다 뷰 투어 #포항"),
     ).toBeInTheDocument();
@@ -179,7 +190,7 @@ describe("TravelerPage", () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
-    await screen.findByText("영일대 베이커리");
+    await screen.findByText(/영일대 베이커리/);
 
     const [, firstInit] = fetchMock.mock.calls[0];
     const body = JSON.parse(firstInit?.body as string);
@@ -187,5 +198,105 @@ describe("TravelerPage", () => {
     expect(body.corridor_id).toBe("CORRIDOR_02_HOMIGOT_GURYONGPO");
     expect(body.spot_lat).toBe(36.0765);
     expect(body.spot_lon).toBe(129.5679);
+  });
+
+  // @SPEC:WEB-001-R3 — the narrative block renders above the stop cards.
+  it("renders the narrative block before the stop cards in DOM order", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(recommendResponse), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(localizeResponse), { status: 200 }),
+      );
+
+    const user = userEvent.setup();
+    const { container } = renderWithClient(<TravelerPage />);
+    await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
+
+    await screen.findByText(/영일대 베이커리/);
+
+    const narrativeIndex = container.innerHTML.indexOf(
+      "스페이스워크에서 시작하는 도보 동선입니다",
+    );
+    const cardIndex = container.innerHTML.indexOf("영일대 베이커리");
+
+    expect(narrativeIndex).toBeGreaterThan(-1);
+    expect(cardIndex).toBeGreaterThan(-1);
+    expect(narrativeIndex).toBeLessThan(cardIndex);
+  });
+
+  // @SPEC:WEB-003 — share button uses navigator.share with the default-language sns_caption.
+  it("shares the default-language sns_caption via navigator.share when available", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(recommendResponse), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(localizeResponse), { status: 200 }),
+      );
+
+    const user = userEvent.setup();
+
+    const shareMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "share", {
+      value: shareMock,
+      configurable: true,
+    });
+
+    renderWithClient(<TravelerPage />);
+    await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
+    await screen.findByText(/영일대 베이커리/);
+
+    await user.click(screen.getByRole("button", { name: "공유하기" }));
+
+    expect(shareMock).toHaveBeenCalledWith({
+      text: "포항 바다 뷰 투어 #포항",
+    });
+
+    // @ts-expect-error - test-only cleanup of a property defined for this test
+    delete navigator.share;
+  });
+
+  // @SPEC:WEB-003 — falls back to clipboard copy with feedback when navigator.share is unavailable.
+  it("falls back to clipboard copy and shows feedback when navigator.share is unavailable", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(recommendResponse), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(localizeResponse), { status: 200 }),
+      );
+
+    const user = userEvent.setup();
+
+    // Defined after userEvent.setup(), which installs its own clipboard stub
+    // for copy/paste support that would otherwise overwrite this mock.
+    const writeTextMock = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "share", {
+      value: undefined,
+      configurable: true,
+    });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: writeTextMock },
+      configurable: true,
+    });
+
+    renderWithClient(<TravelerPage />);
+    await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
+    await screen.findByText(/영일대 베이커리/);
+
+    await user.click(screen.getByRole("button", { name: "공유하기" }));
+
+    expect(writeTextMock).toHaveBeenCalledWith("포항 바다 뷰 투어 #포항");
+    expect(await screen.findByText("복사되었습니다.")).toBeInTheDocument();
+
+    // @ts-expect-error - test-only cleanup of properties defined for this test
+    delete navigator.share;
+    // @ts-expect-error - test-only cleanup of properties defined for this test
+    delete navigator.clipboard;
   });
 });
