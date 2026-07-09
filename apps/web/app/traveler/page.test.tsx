@@ -65,12 +65,6 @@ function renderWithClient(ui: ReactNode) {
   );
 }
 
-async function fillRequiredFields(user: ReturnType<typeof userEvent.setup>) {
-  await user.type(screen.getByLabelText("관광 스팟"), "스페이스워크");
-  await user.type(screen.getByLabelText("위도 (spot_lat)"), "36.05");
-  await user.type(screen.getByLabelText("경도 (spot_lon)"), "129.38");
-}
-
 describe("TravelerPage", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn());
@@ -93,7 +87,6 @@ describe("TravelerPage", () => {
 
     const user = userEvent.setup();
     renderWithClient(<TravelerPage />);
-    await fillRequiredFields(user);
     await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
 
     expect(await screen.findByText("영일대 베이커리")).toBeInTheDocument();
@@ -120,7 +113,6 @@ describe("TravelerPage", () => {
 
     const user = userEvent.setup();
     renderWithClient(<TravelerPage />);
-    await fillRequiredFields(user);
     await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
 
     expect(await screen.findByRole("alert")).toBeInTheDocument();
@@ -140,7 +132,6 @@ describe("TravelerPage", () => {
 
     const user = userEvent.setup();
     renderWithClient(<TravelerPage />);
-    await fillRequiredFields(user);
 
     const submitButton = screen.getByRole("button", {
       name: "동선 추천 받기",
@@ -162,5 +153,39 @@ describe("TravelerPage", () => {
     resolveRecommend(
       new Response(JSON.stringify(recommendResponse), { status: 200 }),
     );
+  });
+
+  // @SPEC:WEB-001 — picking a spot auto-fills corridor + lat/lon (no manual coordinate entry).
+  it("selecting a tourist spot auto-fills corridor and coordinates", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(recommendResponse), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(localizeResponse), { status: 200 }),
+      );
+
+    const user = userEvent.setup();
+    renderWithClient(<TravelerPage />);
+
+    await user.click(screen.getByLabelText("관광 스팟"));
+    await user.click(await screen.findByRole("option", { name: "호미곶 해맞이광장" }));
+
+    expect(screen.getByLabelText("위도 (spot_lat)")).toHaveValue(36.0765);
+    expect(screen.getByLabelText("경도 (spot_lon)")).toHaveValue(129.5679);
+    expect(
+      screen.getByText("코리더: 코리더 2: 호미곶 · 구룡포"),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
+    await screen.findByText("영일대 베이커리");
+
+    const [, firstInit] = fetchMock.mock.calls[0];
+    const body = JSON.parse(firstInit?.body as string);
+    expect(body.tourist_spot).toBe("호미곶 해맞이광장");
+    expect(body.corridor_id).toBe("CORRIDOR_02_HOMIGOT_GURYONGPO");
+    expect(body.spot_lat).toBe(36.0765);
+    expect(body.spot_lon).toBe(129.5679);
   });
 });

@@ -11,7 +11,9 @@ import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -37,7 +39,56 @@ const CORRIDOR_OPTIONS: Array<{ value: Corridor; label: string }> = [
   { value: "CORRIDOR_03_JUKDO_CLUSTER", label: "코리더 3: 죽도시장 일원" },
 ];
 
+interface TouristSpotOption {
+  id: string;
+  label: string;
+  corridor: Corridor;
+  lat: number;
+  lon: number;
+}
+
+// NOTE: coordinates are approximate/best-effort public landmark locations,
+// not surveyed data.
+const SPOT_OPTIONS: TouristSpotOption[] = [
+  {
+    id: "yeongildae-beach",
+    label: "영일대해수욕장",
+    corridor: "CORRIDOR_01_SPACEWALK_YEONGILDAE",
+    lat: 36.0508,
+    lon: 129.3877,
+  },
+  {
+    id: "hwanho-park-spacewalk",
+    label: "환호공원 스페이스워크",
+    corridor: "CORRIDOR_01_SPACEWALK_YEONGILDAE",
+    lat: 36.0445,
+    lon: 129.3778,
+  },
+  {
+    id: "homigot-sunrise-square",
+    label: "호미곶 해맞이광장",
+    corridor: "CORRIDOR_02_HOMIGOT_GURYONGPO",
+    lat: 36.0765,
+    lon: 129.5679,
+  },
+  {
+    id: "guryongpo-modern-history-street",
+    label: "구룡포 근대문화역사거리",
+    corridor: "CORRIDOR_02_HOMIGOT_GURYONGPO",
+    lat: 35.9886,
+    lon: 129.5583,
+  },
+  {
+    id: "jukdo-market",
+    label: "죽도시장",
+    corridor: "CORRIDOR_03_JUKDO_CLUSTER",
+    lat: 36.0389,
+    lon: 129.3653,
+  },
+];
+
 interface TravelerFormState {
+  spot_id: string;
   tourist_spot: string;
   corridor_id: Corridor;
   time_of_day: string;
@@ -46,11 +97,12 @@ interface TravelerFormState {
 }
 
 const INITIAL_FORM: TravelerFormState = {
-  tourist_spot: "",
-  corridor_id: CORRIDOR_OPTIONS[0].value,
+  spot_id: SPOT_OPTIONS[0].id,
+  tourist_spot: SPOT_OPTIONS[0].label,
+  corridor_id: SPOT_OPTIONS[0].corridor,
   time_of_day: "14:00",
-  spot_lat: "",
-  spot_lon: "",
+  spot_lat: String(SPOT_OPTIONS[0].lat),
+  spot_lon: String(SPOT_OPTIONS[0].lon),
 };
 
 /**
@@ -153,37 +205,43 @@ export default function TravelerPage() {
       >
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="tourist_spot">관광 스팟</Label>
-          <Input
-            id="tourist_spot"
-            name="tourist_spot"
-            required
-            value={form.tourist_spot}
-            onChange={(e) =>
-              setForm((prev) => ({ ...prev, tourist_spot: e.target.value }))
-            }
-            placeholder="예: 스페이스워크"
-          />
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="corridor_id">코리더</Label>
           <Select
-            value={form.corridor_id}
-            onValueChange={(value) =>
-              setForm((prev) => ({ ...prev, corridor_id: value as Corridor }))
-            }
+            value={form.spot_id}
+            onValueChange={(value) => {
+              const spot = SPOT_OPTIONS.find((option) => option.id === value);
+              if (!spot) return;
+              setForm((prev) => ({
+                ...prev,
+                spot_id: spot.id,
+                tourist_spot: spot.label,
+                corridor_id: spot.corridor,
+                spot_lat: String(spot.lat),
+                spot_lon: String(spot.lon),
+              }));
+            }}
           >
-            <SelectTrigger id="corridor_id" className="w-full">
+            <SelectTrigger id="tourist_spot" className="w-full">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {CORRIDOR_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
+              {CORRIDOR_OPTIONS.map((corridor) => (
+                <SelectGroup key={corridor.value}>
+                  <SelectLabel>{corridor.label}</SelectLabel>
+                  {SPOT_OPTIONS.filter(
+                    (spot) => spot.corridor === corridor.value,
+                  ).map((spot) => (
+                    <SelectItem key={spot.id} value={spot.id}>
+                      {spot.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
               ))}
             </SelectContent>
           </Select>
+          <p className="text-xs text-muted-foreground">
+            코리더:{" "}
+            {CORRIDOR_OPTIONS.find((c) => c.value === form.corridor_id)?.label}
+          </p>
         </div>
 
         <div className="flex flex-col gap-1.5">
@@ -208,11 +266,8 @@ export default function TravelerPage() {
               name="spot_lat"
               type="number"
               step="any"
-              required
               value={form.spot_lat}
-              onChange={(e) =>
-                setForm((prev) => ({ ...prev, spot_lat: e.target.value }))
-              }
+              disabled
             />
           </div>
           <div className="flex flex-col gap-1.5">
@@ -222,11 +277,8 @@ export default function TravelerPage() {
               name="spot_lon"
               type="number"
               step="any"
-              required
               value={form.spot_lon}
-              onChange={(e) =>
-                setForm((prev) => ({ ...prev, spot_lon: e.target.value }))
-              }
+              disabled
             />
           </div>
         </div>
