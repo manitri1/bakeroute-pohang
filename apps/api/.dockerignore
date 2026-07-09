@@ -1,0 +1,34 @@
+# Python bytecode & caches
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Virtual environments (never copy a host-built venv into the image; the
+# image builds its own inside the builder stage via `uv sync`)
+.venv/
+venv/
+
+# Secrets / local env files — must never be baked into the image, always
+# supplied at container-run time via docker-compose's env_file
+.env
+.env.*
+
+# Tests are not needed in the production runtime image
+tests/
+
+# VCS / editor / OS noise
+.git/
+.gitignore
+.vscode/
+.idea/
+.DS_Store
+
+# Docs
+*.md

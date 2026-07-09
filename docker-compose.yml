@@ -1,0 +1,36 @@
+services:
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    image: bakeroute-api:local
+    container_name: bakeroute-api
+    ports:
+      # Host 8001 -> container 8000. This machine already has another
+      # project's container bound to host port 8000 (matchmicer-backend),
+      # so the host side is remapped; the container's internal uvicorn
+      # process still listens on 8000. Keep apps/web/next.config.ts's
+      # rewrite destination in sync with the host port (8001).
+      - "8001:8000"
+    # apps/api reads its config from process environment variables only (no
+    # dotenv support in the code — see docs/execution-guide.md section 3).
+    # env_file loads apps/api/.env into the container's environment; it is
+    # marked optional so `docker compose up` still starts (and /health still
+    # works) even before the file is created — only the LLM-backed endpoints
+    # need OPENAI_API_KEY to actually succeed.
+    env_file:
+      - path: ./apps/api/.env
+        required: false
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).status == 200 else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    restart: unless-stopped
