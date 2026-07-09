@@ -3,6 +3,18 @@
 이 문서는 `apps/api`(백엔드)와 `apps/web`(프론트엔드) 두 앱을 로컬에서 실행하고,
 브라우저에서 여행객/소상공인 화면을 눈으로 확인하는 방법을 설명합니다.
 
+## 0. 저장소
+
+GitHub 저장소: [github.com/manitri1/bakeroute-pohang](https://github.com/manitri1/bakeroute-pohang) (private)
+
+```bash
+git clone https://github.com/manitri1/bakeroute-pohang.git
+cd bakeroute-pohang
+```
+
+이 저장소를 처음 clone했다면, 아래 2~5번 섹션(사전 준비 → 백엔드/프론트엔드 실행) 순서대로
+진행하세요.
+
 ## 1. 개요
 
 BakeRoute Pohang은 2개의 앱으로 구성됩니다.
