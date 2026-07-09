@@ -17,6 +17,7 @@ from models.route import (
     RouteRecommendationResponse,
 )
 from services import llm_orchestration, scoring
+from services.demo_seed_data import seed_demo_stores
 from services.store_repository import InMemoryStoreRepository, StoreRepository
 from services.validation import (
     CorridorMismatchError,
@@ -29,9 +30,13 @@ from services.validation import (
 router = APIRouter(prefix="/api/routes", tags=["routes"])
 
 # Default repository used when no override is supplied via dependency
-# injection. Production deployments should override this dependency (e.g. in
-# main.py or a startup hook) with a PostGISStoreRepository instance.
-_default_repository = InMemoryStoreRepository()
+# injection. Seeded with demo data (services.demo_seed_data) purely so the
+# API returns non-empty results out of the box for local/dev runtime (Docker
+# container, `uv run uvicorn`) without a live Supabase/PostGIS connection.
+# Production deployments should override this dependency (e.g. in main.py or
+# a startup hook) with a PostGISStoreRepository instance instead of relying
+# on this demo seed data.
+_default_repository = InMemoryStoreRepository(seed_demo_stores())
 
 
 def get_store_repository() -> StoreRepository:
