@@ -43,6 +43,9 @@ EXPECTED_RECOMMENDED_STOP_FIELDS = {
     "reason",
     "theme_match",
     "category",
+    "review_score",
+    "lat",
+    "lon",
 }
 
 

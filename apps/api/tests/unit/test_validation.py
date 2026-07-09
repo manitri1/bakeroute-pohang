@@ -33,6 +33,8 @@ def make_ranked_store(store_id: str, **overrides) -> RankedCandidateStore:
         eta_walk_min=6,
         tags=[],
         review_score=4.0,
+        lat=36.05,
+        lon=129.38,
         closed=False,
         corridor_ids=[Corridor.CORRIDOR_01_SPACEWALK_YEONGILDAE],
         score_breakdown=ScoreBreakdown(
@@ -99,6 +101,8 @@ class TestValidateCorridorMembership:
             eta_walk_min=6,
             tags=[],
             review_score=4.0,
+            lat=36.05,
+            lon=129.38,
             closed=False,
             corridor_ids=[Corridor.CORRIDOR_01_SPACEWALK_YEONGILDAE],
         )
@@ -114,6 +118,8 @@ class TestValidateCorridorMembership:
             eta_walk_min=6,
             tags=[],
             review_score=4.0,
+            lat=36.05,
+            lon=129.38,
             closed=False,
             corridor_ids=[Corridor.CORRIDOR_02_HOMIGOT_GURYONGPO],
         )
@@ -130,6 +136,8 @@ class TestValidateCorridorMembership:
             eta_walk_min=6,
             tags=[],
             review_score=4.0,
+            lat=36.05,
+            lon=129.38,
             closed=False,
             corridor_ids=[],
         )
@@ -196,6 +204,9 @@ def make_route_json(
                 reason="도보로 가까운 거리",
                 theme_match=["sea view", "local bakery"],
                 category=Category.BAKERY,
+                review_score=4.6,
+                lat=36.05,
+                lon=129.38,
             )
         ],
         route_summary="스페이스워크에서 도보로 이동하는 동선입니다.",

@@ -121,6 +121,9 @@ async def recommend_route(
             reason=stop["reason"],
             theme_match=stop.get("theme_match", []),
             category=stores_by_id[stop["store_id"]].category,
+            review_score=stores_by_id[stop["store_id"]].review_score,
+            lat=stores_by_id[stop["store_id"]].lat,
+            lon=stores_by_id[stop["store_id"]].lon,
         )
         for stop in llm_result["stops"]
         if stop["store_id"] in stores_by_id

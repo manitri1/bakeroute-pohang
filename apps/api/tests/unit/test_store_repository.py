@@ -24,6 +24,8 @@ def make_store(
     distance_m: float = 400.0,
     closed: bool = False,
     corridor_ids: list[Corridor] | None = None,
+    lat: float = 36.05,
+    lon: float = 129.38,
 ) -> Store:
     return Store(
         store_id=store_id,
@@ -33,6 +35,8 @@ def make_store(
         eta_walk_min=calculate_eta_walk_min(distance_m),
         tags=[],
         review_score=4.0,
+        lat=lat,
+        lon=lon,
         closed=closed,
         corridor_ids=corridor_ids or [Corridor.CORRIDOR_01_SPACEWALK_YEONGILDAE],
     )

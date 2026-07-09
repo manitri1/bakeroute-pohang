@@ -94,6 +94,8 @@ class PostGISStoreRepository(StoreRepository):
             SELECT
                 store_id, name, category, review_score, closed, tags,
                 corridor_ids,
+                ST_Y(location::geometry) AS lat,
+                ST_X(location::geometry) AS lon,
                 ST_Distance(
                     location::geography,
                     ST_SetSRID(ST_MakePoint(:spot_lon, :spot_lat), 4326)::geography
@@ -136,6 +138,8 @@ class PostGISStoreRepository(StoreRepository):
                     eta_walk_min=calculate_eta_walk_min(distance_m),
                     tags=list(row["tags"] or []),
                     review_score=row["review_score"],
+                    lat=float(row["lat"]),
+                    lon=float(row["lon"]),
                     closed=row["closed"],
                     corridor_ids=list(row["corridor_ids"] or []),
                 )

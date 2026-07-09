@@ -42,6 +42,8 @@ def make_ranked_store() -> RankedCandidateStore:
         eta_walk_min=6,
         tags=["sea view"],
         review_score=4.6,
+        lat=36.05,
+        lon=129.38,
         closed=False,
         corridor_ids=[Corridor.CORRIDOR_01_SPACEWALK_YEONGILDAE],
         score_breakdown=ScoreBreakdown(
@@ -131,6 +133,9 @@ def make_route_json() -> RouteDetail:
                 category=Category.BAKERY,
                 reason="스페이스워크에서 도보 6분 거리",
                 theme_match=["sea view", "local bakery"],
+                review_score=4.6,
+                lat=36.05,
+                lon=129.38,
             )
         ],
         route_summary="스페이스워크에서 도보 6분 거리의 영일대 브레드하우스 동선입니다.",

@@ -77,6 +77,8 @@ def make_ranked_store(store_id: str = "STORE_014") -> RankedCandidateStore:
         eta_walk_min=6,
         tags=["sea view", "local bakery"],
         review_score=4.6,
+        lat=36.05,
+        lon=129.38,
         closed=False,
         corridor_ids=[Corridor.CORRIDOR_01_SPACEWALK_YEONGILDAE],
         score_breakdown=ScoreBreakdown(
@@ -198,6 +200,9 @@ def make_route_json(*, eta_walk_min: int = 6) -> RouteDetail:
                 ),
                 theme_match=["sea view", "local bakery"],
                 category=Category.BAKERY,
+                review_score=4.6,
+                lat=36.05,
+                lon=129.38,
             )
         ],
         route_summary=(

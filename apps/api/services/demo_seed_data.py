@@ -28,6 +28,8 @@ def _store(
     tags: list[str],
     review_score: float,
     corridor_ids: list[Corridor],
+    lat: float,
+    lon: float,
     *,
     closed: bool = False,
 ) -> Store:
@@ -42,6 +44,8 @@ def _store(
         eta_walk_min=calculate_eta_walk_min(distance_m),
         tags=tags,
         review_score=review_score,
+        lat=lat,
+        lon=lon,
         closed=closed,
         corridor_ids=corridor_ids,
     )
@@ -67,6 +71,8 @@ def seed_demo_stores() -> list[Store]:
             ["sea view", "local bakery"],
             4.7,
             [Corridor.CORRIDOR_01_SPACEWALK_YEONGILDAE],
+            36.0518,
+            129.3884,
         ),
         _store(
             "STORE_DEMO_002",
@@ -76,6 +82,8 @@ def seed_demo_stores() -> list[Store]:
             ["sea view", "coffee"],
             4.3,
             [Corridor.CORRIDOR_01_SPACEWALK_YEONGILDAE],
+            36.0532,
+            129.3898,
         ),
         _store(
             "STORE_DEMO_003",
@@ -85,6 +93,8 @@ def seed_demo_stores() -> list[Store]:
             ["indie bookstore", "reading nook"],
             3.8,
             [Corridor.CORRIDOR_01_SPACEWALK_YEONGILDAE],
+            36.0398,
+            129.3735,
             closed=True,
         ),
         # --- CORRIDOR_02_HOMIGOT_GURYONGPO (Homigot / Guryongpo) ---
@@ -96,6 +106,8 @@ def seed_demo_stores() -> list[Store]:
             ["sunrise route", "local bakery"],
             4.6,
             [Corridor.CORRIDOR_02_HOMIGOT_GURYONGPO],
+            36.0778,
+            129.5695,
         ),
         _store(
             "STORE_DEMO_005",
@@ -105,6 +117,8 @@ def seed_demo_stores() -> list[Store]:
             ["harbor view", "coffee"],
             4.1,
             [Corridor.CORRIDOR_02_HOMIGOT_GURYONGPO],
+            35.9915,
+            129.5605,
         ),
         # --- CORRIDOR_03_JUKDO_CLUSTER (Jukdo market cluster) ---
         _store(
@@ -115,6 +129,8 @@ def seed_demo_stores() -> list[Store]:
             ["local bakery", "market snack"],
             4.5,
             [Corridor.CORRIDOR_03_JUKDO_CLUSTER],
+            36.0396,
+            129.3661,
         ),
         _store(
             "STORE_DEMO_007",
@@ -124,6 +140,8 @@ def seed_demo_stores() -> list[Store]:
             ["indie bookstore", "local history"],
             3.9,
             [Corridor.CORRIDOR_03_JUKDO_CLUSTER],
+            36.0421,
+            129.3689,
         ),
         _store(
             "STORE_DEMO_008",
@@ -133,5 +151,7 @@ def seed_demo_stores() -> list[Store]:
             ["family-friendly", "brunch"],
             4.2,
             [Corridor.CORRIDOR_03_JUKDO_CLUSTER],
+            36.0448,
+            129.3592,
         ),
     ]

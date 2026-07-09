@@ -249,6 +249,8 @@ def _stops_as_candidate_stores(route_json: RouteDetail) -> list[RankedCandidateS
             eta_walk_min=stop.eta_walk_min,
             tags=stop.theme_match,
             review_score=0.0,
+            lat=0.0,
+            lon=0.0,
             closed=False,
             corridor_ids=[],
             score_breakdown=ScoreBreakdown(

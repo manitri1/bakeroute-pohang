@@ -47,6 +47,9 @@ export interface RecommendedStop {
   reason: string;
   theme_match: string[];
   category: Category;
+  review_score: number;
+  lat: number;
+  lon: number;
 }
 
 /** The assembled route: origin, ordered stops, and a natural-language summary. */

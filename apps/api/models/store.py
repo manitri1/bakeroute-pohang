@@ -51,6 +51,8 @@ class Store(BaseModel):
     eta_walk_min: int = Field(..., ge=0)
     tags: list[str] = Field(default_factory=list)
     review_score: float = Field(..., ge=0.0, le=5.0)
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
     closed: bool = False
     corridor_ids: list[Corridor] = Field(
         default_factory=list,

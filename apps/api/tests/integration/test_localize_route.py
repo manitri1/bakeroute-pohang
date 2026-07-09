@@ -57,6 +57,9 @@ BASE_ROUTE_JSON = {
             ),
             "theme_match": ["sea view", "local bakery"],
             "category": "bakery",
+            "review_score": 4.6,
+            "lat": 36.05,
+            "lon": 129.38,
         }
     ],
     "route_summary": (
@@ -207,6 +210,9 @@ class TestScenario3ThemeTagNormalization:
                     "reason": "도보 이동이 짧고 독립서점 특유의 분위기가 있습니다.",
                     "theme_match": ["indie bookstore", "book cafe"],
                     "category": "bookstore",
+                    "review_score": 4.0,
+                    "lat": 36.04,
+                    "lon": 129.37,
                 }
             ],
             "route_summary": "죽도시장 인근 독립서점을 방문하는 동선입니다.",

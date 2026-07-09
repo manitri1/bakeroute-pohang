@@ -70,6 +70,13 @@ class RecommendedStop(BaseModel):
     leaking onto a bookstore stop). Every ``Store`` already carries a
     ``category`` (models/store.py), so this is a lossless passthrough, not
     new information invented by this model.
+
+    NOTE (schema expansion for trust-signal/map display): ``review_score``,
+    ``lat``, and ``lon`` were added so the client can render a review-score
+    badge and a map marker for each stop. All three are lossless passthroughs
+    from the underlying ``Store`` (models/store.py) -- no new computation is
+    performed here, and no information is invented that the ``Store`` does
+    not already carry.
     """
 
     store_id: str
@@ -78,6 +85,9 @@ class RecommendedStop(BaseModel):
     reason: str
     theme_match: list[str] = Field(default_factory=list)
     category: Category
+    review_score: float = Field(..., ge=0.0, le=5.0)
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
 
 
 class RouteDetail(BaseModel):

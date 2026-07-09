@@ -47,6 +47,9 @@ def make_route_json() -> RouteDetail:
                 ),
                 theme_match=["sea view", "local bakery"],
                 category=Category.BAKERY,
+                review_score=4.6,
+                lat=36.05,
+                lon=129.38,
             )
         ],
         route_summary=(
