@@ -8,6 +8,7 @@ import TravelerPage from "./page";
 import type {
   LocalizeResponse,
   RouteRecommendationResponse,
+  StoreListResponse,
 } from "@/lib/types";
 
 // RouteMap (Section C) is dynamically imported with `ssr: false` and renders
@@ -16,6 +17,13 @@ import type {
 // components/RouteMap.test.tsx for that), so the component is stubbed here.
 vi.mock("@/components/RouteMap", () => ({
   RouteMap: () => <div data-testid="route-map-stub" />,
+}));
+
+// TravelerTopBar (Section B) uses next/navigation's useRouter, which throws
+// outside a mounted app router. Stub it -- these tests don't exercise
+// back-navigation (see components/TravelerTopBar.test.tsx for that).
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ back: vi.fn() }),
 }));
 
 const recommendResponse: RouteRecommendationResponse = {
@@ -34,6 +42,12 @@ const recommendResponse: RouteRecommendationResponse = {
         review_score: 4.5,
         lat: 36.0518,
         lon: 129.3884,
+        review_count: 128,
+        hours: "09:00-20:00",
+        parking_available: true,
+        verified: true,
+        last_verified_at: "2026-06-15",
+        image_url: "https://picsum.photos/seed/store-001/600/400",
       },
     ],
     route_summary: "스페이스워크에서 시작하는 도보 동선입니다.",
@@ -63,6 +77,26 @@ const localizeResponse: LocalizeResponse = {
       theme_tags: ["オーシャンビュー"],
       sns_caption: "浦項オーシャンビューツアー #浦項",
       status: "success",
+    },
+  ],
+};
+
+const storeListResponse: StoreListResponse = {
+  corridor_id: "CORRIDOR_01_SPACEWALK_YEONGILDAE",
+  stores: [
+    {
+      store_id: "store-100",
+      name: "환호 소금빵",
+      category: "bakery",
+      distance_m: 150,
+      eta_walk_min: 3,
+      tags: ["오션뷰"],
+      review_score: 4.7,
+      lat: 36.052,
+      lon: 129.388,
+      closed: false,
+      corridor_ids: ["CORRIDOR_01_SPACEWALK_YEONGILDAE"],
+      verified: true,
     },
   ],
 };
@@ -250,7 +284,9 @@ describe("TravelerPage", () => {
     await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
     await screen.findByText(/영일대 베이커리/);
 
-    await user.click(screen.getByRole("button", { name: "공유하기" }));
+    await user.click(
+      screen.getByRole("button", { name: /SNS 공유 링크 복사/ }),
+    );
 
     expect(shareMock).toHaveBeenCalledWith({
       text: "포항 바다 뷰 투어 #포항",
@@ -289,7 +325,9 @@ describe("TravelerPage", () => {
     await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
     await screen.findByText(/영일대 베이커리/);
 
-    await user.click(screen.getByRole("button", { name: "공유하기" }));
+    await user.click(
+      screen.getByRole("button", { name: /SNS 공유 링크 복사/ }),
+    );
 
     expect(writeTextMock).toHaveBeenCalledWith("포항 바다 뷰 투어 #포항");
     expect(await screen.findByText("복사되었습니다.")).toBeInTheDocument();
@@ -298,5 +336,127 @@ describe("TravelerPage", () => {
     delete navigator.share;
     // @ts-expect-error - test-only cleanup of properties defined for this test
     delete navigator.clipboard;
+  });
+
+  // @SPEC:WEB-004 (Section B) -- the origin now occupies numbered slot 1, and
+  // the stop list shifts to start from 2.
+  it("renders the origin as card 1 and the first stop as card 2", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(recommendResponse), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(localizeResponse), { status: 200 }),
+      );
+
+    const user = userEvent.setup();
+    renderWithClient(<TravelerPage />);
+    await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
+
+    await screen.findByText(/영일대 베이커리/);
+
+    expect(screen.getByText(/^1\. 영일대해수욕장$/)).toBeInTheDocument();
+    expect(screen.getByText(/^2\. 영일대 베이커리$/)).toBeInTheDocument();
+  });
+
+  // @SPEC:WEB-004 (Section B) -- collapsed-by-default regression guard: the
+  // store selector must never fire its GET unless expanded, so the existing
+  // recommend -> localize call count (2) is unaffected.
+  it("does not fetch corridor stores unless the selector is expanded", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(recommendResponse), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(localizeResponse), { status: 200 }),
+      );
+
+    const user = userEvent.setup();
+    renderWithClient(<TravelerPage />);
+    await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
+
+    await screen.findByText(/영일대 베이커리/);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // @SPEC:WEB-004 (Section B)
+  it("expanding the store selector fetches and renders corridor stores", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify(storeListResponse), { status: 200 }),
+    );
+
+    const user = userEvent.setup();
+    renderWithClient(<TravelerPage />);
+
+    await user.click(
+      screen.getByRole("button", { name: /관심 상가 선택/ }),
+    );
+
+    expect(await screen.findByText("환호 소금빵")).toBeInTheDocument();
+
+    const [url] = fetchMock.mock.calls[0];
+    expect(String(url)).toContain("/api/routes/stores");
+  });
+
+  // @SPEC:WEB-004 (Section B)
+  it("selecting a store includes it in preferred_store_ids on submit", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(storeListResponse), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(recommendResponse), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(localizeResponse), { status: 200 }),
+      );
+
+    const user = userEvent.setup();
+    renderWithClient(<TravelerPage />);
+
+    await user.click(
+      screen.getByRole("button", { name: /관심 상가 선택/ }),
+    );
+    const storeToggle = await screen.findByRole("button", {
+      name: "환호 소금빵",
+    });
+    await user.click(storeToggle);
+
+    await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
+    await screen.findByText(/영일대 베이커리/);
+
+    const recommendCall = fetchMock.mock.calls.find(
+      ([url]) => url === "/api/routes/recommend",
+    );
+    expect(recommendCall).toBeDefined();
+    const [, recommendInit] = recommendCall!;
+    const body = JSON.parse(recommendInit?.body as string);
+    expect(body.preferred_store_ids).toEqual(["store-100"]);
+  });
+
+  // @SPEC:WEB-004 (Section B)
+  it("submitting with zero stores selected sends an empty preferred_store_ids array", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(recommendResponse), { status: 200 }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(localizeResponse), { status: 200 }),
+      );
+
+    const user = userEvent.setup();
+    renderWithClient(<TravelerPage />);
+    await user.click(screen.getByRole("button", { name: "동선 추천 받기" }));
+    await screen.findByText(/영일대 베이커리/);
+
+    const [, firstInit] = fetchMock.mock.calls[0];
+    const body = JSON.parse(firstInit?.body as string);
+    expect(body.preferred_store_ids).toEqual([]);
   });
 });

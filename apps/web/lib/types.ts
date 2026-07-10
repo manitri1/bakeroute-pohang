@@ -24,6 +24,27 @@ export type Category = "cafe" | "bakery" | "bookstore";
 
 // --- models/route.py -----------------------------------------------------
 
+/** A curated store as returned by the PostGIS radius search (candidate_stores). */
+export interface Store {
+  store_id: string;
+  name: string;
+  category: Category;
+  distance_m: number;
+  eta_walk_min: number;
+  tags: string[];
+  review_score: number;
+  lat: number;
+  lon: number;
+  closed: boolean;
+  corridor_ids: Corridor[];
+  review_count?: number;
+  hours?: string;
+  parking_available?: boolean;
+  verified: boolean;
+  last_verified_at?: string;
+  image_url?: string;
+}
+
 /** Client-facing request body for POST /api/routes/recommend. */
 export interface RouteRecommendationRequest {
   tourist_spot: string;
@@ -34,6 +55,13 @@ export interface RouteRecommendationRequest {
   spot_lat: number;
   spot_lon: number;
   radius_m?: number;
+  preferred_store_ids?: string[];
+}
+
+/** Response for GET /api/routes/stores -- corridor store browse list. */
+export interface StoreListResponse {
+  corridor_id: string;
+  stores: Store[];
 }
 
 /** Top-level status of the Phase 1 route recommendation response. */
@@ -50,6 +78,12 @@ export interface RecommendedStop {
   review_score: number;
   lat: number;
   lon: number;
+  review_count?: number;
+  hours?: string;
+  parking_available?: boolean;
+  verified: boolean;
+  last_verified_at?: string;
+  image_url?: string;
 }
 
 /** The assembled route: origin, ordered stops, and a natural-language summary. */

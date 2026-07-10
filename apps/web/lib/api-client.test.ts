@@ -3,12 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   approveContent,
   generateMerchantContent,
+  listCorridorStores,
   rejectContent,
 } from "./api-client";
 import type {
   MerchantContentRecord,
   MerchantContentRequest,
   MerchantContentResponse,
+  StoreListResponse,
 } from "./types";
 
 const request: MerchantContentRequest = {
@@ -145,5 +147,94 @@ describe("approveContent / rejectContent", () => {
     );
 
     await expect(approveContent("unknown")).rejects.toThrow();
+  });
+});
+
+describe("listCorridorStores", () => {
+  const storeListResponse: StoreListResponse = {
+    corridor_id: "CORRIDOR_01_SPACEWALK_YEONGILDAE",
+    stores: [
+      {
+        store_id: "store-001",
+        name: "영일대 베이커리",
+        category: "bakery",
+        distance_m: 120,
+        eta_walk_min: 2,
+        tags: ["오션뷰"],
+        review_score: 4.5,
+        lat: 36.0518,
+        lon: 129.3884,
+        closed: false,
+        corridor_ids: ["CORRIDOR_01_SPACEWALK_YEONGILDAE"],
+        verified: true,
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn());
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  // @SPEC:WEB-004 (Section B)
+  it("calls GET /api/routes/stores with corridor_id, spot_lat, spot_lon as query params", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify(storeListResponse), { status: 200 }),
+    );
+
+    const result = await listCorridorStores({
+      corridor_id: "CORRIDOR_01_SPACEWALK_YEONGILDAE",
+      spot_lat: 36.0508,
+      spot_lon: 129.3877,
+    });
+
+    expect(result).toEqual(storeListResponse);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url] = fetchMock.mock.calls[0];
+    const requestUrl = new URL(String(url), "http://localhost");
+    expect(requestUrl.pathname).toBe("/api/routes/stores");
+    expect(requestUrl.searchParams.get("corridor_id")).toBe(
+      "CORRIDOR_01_SPACEWALK_YEONGILDAE",
+    );
+    expect(requestUrl.searchParams.get("spot_lat")).toBe("36.0508");
+    expect(requestUrl.searchParams.get("spot_lon")).toBe("129.3877");
+    expect(requestUrl.searchParams.get("radius_m")).toBeNull();
+  });
+
+  it("includes radius_m in the query string when provided", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify(storeListResponse), { status: 200 }),
+    );
+
+    await listCorridorStores({
+      corridor_id: "CORRIDOR_01_SPACEWALK_YEONGILDAE",
+      spot_lat: 36.0508,
+      spot_lon: 129.3877,
+      radius_m: 500,
+    });
+
+    const [url] = fetchMock.mock.calls[0];
+    const requestUrl = new URL(String(url), "http://localhost");
+    expect(requestUrl.searchParams.get("radius_m")).toBe("500");
+  });
+
+  it("throws ApiError when the response is not ok", async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValueOnce(
+      new Response("bad request", { status: 400 }),
+    );
+
+    await expect(
+      listCorridorStores({
+        corridor_id: "CORRIDOR_01_SPACEWALK_YEONGILDAE",
+        spot_lat: 36.0508,
+        spot_lon: 129.3877,
+      }),
+    ).rejects.toThrow();
   });
 });

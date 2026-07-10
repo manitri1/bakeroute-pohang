@@ -117,6 +117,28 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* Traveler-page warm coastal-bakery theme (scoped override, NOT global --
+   /merchant intentionally keeps the default zero-chroma palette). */
+.traveler-theme {
+  --background: oklch(0.98 0.012 85);
+  --foreground: oklch(0.22 0.02 60);
+  --card: oklch(0.995 0.006 85);
+  --card-foreground: oklch(0.22 0.02 60);
+  --popover: oklch(0.995 0.006 85);
+  --popover-foreground: oklch(0.22 0.02 60);
+  --primary: oklch(0.42 0.09 220);
+  --primary-foreground: oklch(0.98 0.012 85);
+  --secondary: oklch(0.94 0.02 80);
+  --secondary-foreground: oklch(0.30 0.02 60);
+  --muted: oklch(0.94 0.015 80);
+  --muted-foreground: oklch(0.50 0.02 70);
+  --accent: oklch(0.68 0.14 55);
+  --accent-foreground: oklch(0.22 0.02 60);
+  --border: oklch(0.88 0.02 75);
+  --input: oklch(0.88 0.02 75);
+  --ring: oklch(0.60 0.09 220);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

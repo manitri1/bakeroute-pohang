@@ -10,6 +10,7 @@
  */
 
 import type {
+  Corridor,
   LocalizeRequest,
   LocalizeResponse,
   MerchantContentRecord,
@@ -17,6 +18,7 @@ import type {
   MerchantContentResponse,
   RouteRecommendationRequest,
   RouteRecommendationResponse,
+  StoreListResponse,
 } from "./types";
 
 export class ApiError extends Error {
@@ -62,6 +64,38 @@ export function localizeRoute(
   req: LocalizeRequest,
 ): Promise<LocalizeResponse> {
   return postJson<LocalizeResponse, LocalizeRequest>("/api/routes/localize", req);
+}
+
+/**
+ * GET /api/routes/stores
+ *
+ * Unlike `recommendRoute`/`localizeRoute` above, this is a plain GET query
+ * (corridor store browse list), so it is kept separate from `postJson`
+ * (which always sends a JSON POST body) rather than overloading that
+ * helper's signature. Error handling mirrors `postJson`'s convention
+ * exactly (status check -> best-effort text detail -> ApiError).
+ *
+ * @SPEC:WEB-004 (Section B)
+ */
+export function listCorridorStores(params: {
+  corridor_id: Corridor;
+  spot_lat: number;
+  spot_lon: number;
+  radius_m?: number;
+}): Promise<StoreListResponse> {
+  const qs = new URLSearchParams({
+    corridor_id: params.corridor_id,
+    spot_lat: String(params.spot_lat),
+    spot_lon: String(params.spot_lon),
+    ...(params.radius_m ? { radius_m: String(params.radius_m) } : {}),
+  });
+  return fetch(`/api/routes/stores?${qs}`).then(async (response) => {
+    if (!response.ok) {
+      const detail = await response.text().catch(() => response.statusText);
+      throw new ApiError(response.status, detail || response.statusText);
+    }
+    return (await response.json()) as StoreListResponse;
+  });
 }
 
 /**
