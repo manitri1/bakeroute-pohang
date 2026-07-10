@@ -6,6 +6,7 @@ deterministic score breakdown produced by ``services.scoring``.
 
 from __future__ import annotations
 
+from datetime import date
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
@@ -58,3 +59,22 @@ class Store(BaseModel):
         default_factory=list,
         description="Corridors this store belongs to. Must contain at least one entry.",
     )
+
+    # NOTE (schema expansion for traveler-info trust/info badges): the six
+    # fields below (``review_count``, ``hours``, ``parking_available``,
+    # ``verified``, ``last_verified_at``, ``image_url``) are demo-seed-only
+    # display fields for the traveler result screen (hero photo, review
+    # count, hours, parking, and an "owner-confirmed" freshness badge). They
+    # are NOT backed by a real ``store`` table migration -- this repo has no
+    # such migration; the only schema definition is the inline SQL in
+    # ``services/store_repository.py``'s ``PostGISStoreRepository``. All six
+    # are optional/defaulted so that production-sourced ``Store`` instances
+    # (built from the PostGIS query, which has no columns for these fields)
+    # simply resolve to ``None``/``False`` and the client displays nothing
+    # for data that doesn't exist, per this codebase's existing principle.
+    review_count: int | None = Field(default=None, ge=0)
+    hours: str | None = None
+    parking_available: bool | None = None
+    verified: bool = False
+    last_verified_at: date | None = None
+    image_url: str | None = None

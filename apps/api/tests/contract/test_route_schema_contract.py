@@ -36,6 +36,10 @@ from tests.integration.test_routes_recommend import BASE_REQUEST, make_store, pa
 EXPECTED_ROUTE_JSON_FIELDS = {"origin", "recommended_stops", "route_summary"}
 # ``category`` was added post-hoc so services.llm_orchestration.localize_one_language
 # can apply category-aware theme tag filtering (SPEC-LOCALE-001 Scenario 3).
+# ``review_count``/``hours``/``parking_available``/``verified``/
+# ``last_verified_at``/``image_url`` were added for the traveler-info
+# trust/info badges (hero photo, review count, hours, parking, and an
+# "owner-confirmed" freshness badge); see models/route.py NOTE.
 EXPECTED_RECOMMENDED_STOP_FIELDS = {
     "store_id",
     "name",
@@ -46,6 +50,12 @@ EXPECTED_RECOMMENDED_STOP_FIELDS = {
     "review_score",
     "lat",
     "lon",
+    "review_count",
+    "hours",
+    "parking_available",
+    "verified",
+    "last_verified_at",
+    "image_url",
 }
 
 

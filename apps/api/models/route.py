@@ -7,6 +7,7 @@ JSON schema documented in ``refs/bakeroute_phase_01.md`` §3 exactly, because
 
 from __future__ import annotations
 
+from datetime import date
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
@@ -50,6 +51,18 @@ class RouteRecommendationRequest(BaseModel):
     spot_lat: float = Field(..., ge=-90.0, le=90.0)
     spot_lon: float = Field(..., ge=-180.0, le=180.0)
     radius_m: float = Field(default=800.0, gt=0.0)
+    preferred_store_ids: list[str] = Field(default_factory=list)
+
+
+class StoreListResponse(BaseModel):
+    """Response for GET /api/routes/stores -- corridor store browse list.
+
+    Reuses Store directly rather than a separate summary model: every field
+    a browse/selection UI needs already exists on Store.
+    """
+
+    corridor_id: str
+    stores: list[Store]
 
 
 class PhaseOneStatus(StrEnum):
@@ -77,6 +90,17 @@ class RecommendedStop(BaseModel):
     from the underlying ``Store`` (models/store.py) -- no new computation is
     performed here, and no information is invented that the ``Store`` does
     not already carry.
+
+    NOTE (schema expansion for traveler-info trust/info badges): ``review_count``,
+    ``hours``, ``parking_available``, ``verified``, ``last_verified_at``, and
+    ``image_url`` were added so the client can render review-count, hours,
+    parking, an "owner-confirmed" freshness badge, and a hero photo for each
+    stop. All six are lossless passthroughs from the underlying ``Store``
+    (models/store.py) -- no new computation is performed here. They are
+    optional/defaulted on ``Store`` and thus on this model too, so
+    production-sourced stops (no ``store`` table migration backs these
+    fields yet) simply carry ``None``/``False`` and the client displays
+    nothing for data that doesn't exist.
     """
 
     store_id: str
@@ -88,6 +112,12 @@ class RecommendedStop(BaseModel):
     review_score: float = Field(..., ge=0.0, le=5.0)
     lat: float = Field(..., ge=-90.0, le=90.0)
     lon: float = Field(..., ge=-180.0, le=180.0)
+    review_count: int | None = Field(default=None, ge=0)
+    hours: str | None = None
+    parking_available: bool | None = None
+    verified: bool = False
+    last_verified_at: date | None = None
+    image_url: str | None = None
 
 
 class RouteDetail(BaseModel):
